@@ -23,7 +23,25 @@
   else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); }
 
   const SORTS = { free: "Free first", az: "A to Z", za: "Z to A", group: "By topic or app" };
-  let cur;
+  const SEARCH_SORTS = { best: "Best match", ...SORTS };
+  let cur, searchSort = "best";
+
+  // Spoken searches arrive as phrases ("Show me prompts about marketing."), so drop filler and punctuation.
+  const FILLER = new Set("a about all an and any are at by can could find for from get give have help i in is it like look looking me my need of on or please prompt related search show some something that the to topic up want with would you".split(" "));
+  const wordsOf = t => (t.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [])
+    .map(w => w.length > 4 && w.endsWith("ies") ? w.slice(0, -3) + "y" : w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w);
+  const index = new Map(prompts.map(p => [p.id, { title: wordsOf(p.t), group: wordsOf(`${p.g} ${p.n}`), text: wordsOf(p.x ?? "") }]));
+  function search(q) {
+    const said = [...new Set(wordsOf(q))], key = said.filter(w => !FILLER.has(w)), words = key.length ? key : said;
+    const has = (list, w) => list.some(x => w.length < 3 ? x === w : x.startsWith(w));
+    const hits = prompts.map(p => {
+      const i = index.get(p.id);
+      const points = words.map(w => has(i.title, w) ? 9 : has(i.group, w) ? 4 : has(i.text, w) ? 1 : 0);
+      return { p, all: points.every(Boolean), score: points.reduce((a, b) => a + b, 0) };
+    }).filter(h => h.score);
+    const full = hits.filter(h => h.all);       // every word if possible, otherwise the closest matches
+    return (full.length ? full : hits).sort((a, b) => b.score - a.score || a.p.t.localeCompare(b.p.t)).map(h => h.p);
+  }
 
   const el = (tag, props = {}, ...kids) => {
     const n = Object.assign(document.createElement(tag), props);
@@ -37,44 +55,71 @@
     if (s.k === "all") return prompts;
     if (s.k === "free") return prompts.filter(p => p.f);
     if (s.k === "favs") return prompts.filter(p => favs.has(p.id));
-    if (s.k === "search") {
-      const words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
-      return prompts.filter(p => { const h = `${p.t} ${p.g} ${p.n}`.toLowerCase(); return words.every(w => h.includes(w)); });
-    }
     return prompts.filter(p => p.g === s.k);
   };
-  const order = list => {
+  const order = (list, sort) => {
+    if (sort === "best") return list;
     const az = (a, b) => a.t.localeCompare(b.t);
     return [...list].sort(sort === "az" ? az : sort === "za" ? (a, b) => az(b, a)
       : sort === "group" ? (a, b) => a.g.localeCompare(b.g) || az(a, b)
       : (a, b) => (b.f || 0) - (a.f || 0) || az(a, b));
   };
-  const name = s => ({ all: "All prompts", free: "Free prompts", favs: "Favorites", search: `“${s.q}”` }[s.k] ?? s.k);
+  const name = s => ({ all: "All prompts", free: "Free prompts", favs: "Favorites" }[s.k] ?? s.k);
 
-  function home() {
+  const promptRow = p => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
+    () => go({ s: "item", id: p.id }), p.f);
+
+  function home(s) {
     const open = k => () => go({ s: "list", k });
-    const search = el("input", { id: "search", type: "search", placeholder: "Search prompts", autocomplete: "off", enterKeyHint: "search" });
-    search.setAttribute("aria-label", "Search prompts");
-    const submit = () => { const q = search.value.trim(); if (q) go({ s: "list", k: "search", q }); };
-    search.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
     const count = k => String(select({ k }).length);
-    const scroll = el("div", { className: "scroll" },
-      row("all", "All prompts", null, count("all"), open("all")),
-      row("free", "Free prompts", null, count("free"), open("free"), true),
-      row("favs", "Favorites", null, count("favs"), open("favs")),
-      search,
-      el("h2", { textContent: "Topics" }), ...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
-      el("h2", { textContent: "AI apps" }), ...apps.map(a => row("a-" + a, a, null, count(a), open(a))));
-    app.replaceChildren(el("header", {}, el("h1", { textContent: "Prompt Library" }), unlocked ? el("span", { id: "unlocked", textContent: "Unlocked" }) : null), scroll);
+    // A pinch on a text field opens the glasses' own voice and handwriting panel. Pages can't open it
+    // themselves, so the mic is part of the field, and Enter must never be cancelled here.
+    const field = el("input", { id: "search", type: "text", value: s.q ?? "", placeholder: "Say a topic", autocomplete: "off", enterKeyHint: "search" });
+    field.setAttribute("aria-label", "Search prompts by voice or text");
+    const mic = el("span", { className: "mic" });
+    mic.setAttribute("aria-hidden", "true");
+    const scroll = el("div", { className: "scroll" });
+    const fill = () => {
+      const q = cur.q;
+      scroll.scrollTop = 0;
+      if (!q) {
+        scroll.replaceChildren(
+          row("all", "All prompts", null, count("all"), open("all")),
+          row("free", "Free prompts", null, count("free"), open("free"), true),
+          row("favs", "Favorites", null, count("favs"), open("favs")),
+          el("h2", { textContent: "Topics" }), ...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
+          el("h2", { textContent: "AI apps" }), ...apps.map(a => row("a-" + a, a, null, count(a), open(a))));
+        return;
+      }
+      const found = order(search(q), searchSort);
+      const label = found.length === 1 ? "1 prompt found" : `${found.length} prompts found`;
+      say.textContent = label;
+      scroll.replaceChildren(...(found.length ? [
+        row("sort", label, null, SEARCH_SORTS[searchSort], () => {
+          const keys = Object.keys(SEARCH_SORTS); searchSort = keys[(keys.indexOf(searchSort) + 1) % keys.length];
+          render(cur, "sort"); say.textContent = "Sorted: " + SEARCH_SORTS[searchSort];
+        }), ...found.map(promptRow)]
+        : [el("div", { className: "none", id: "none", tabIndex: 0, textContent: "No prompts found. Try another topic." })]));
+    };
+    field.addEventListener("input", () => {
+      const q = field.value.trim(), next = { s: "home", q };
+      if (q === (cur.q ?? "")) return;
+      if (q && !cur.q) {                          // Back clears the search
+        history.replaceState({ ...cur, at: "search" }, ""); history.pushState(next, "");
+      } else history.replaceState(next, "");
+      searchSort = "best"; cur = next; fill();
+    });
+    fill();
+    app.replaceChildren(el("header", {}, el("h1", { textContent: "Prompt Library" }), unlocked ? el("span", { id: "unlocked", textContent: "Unlocked" }) : null),
+      el("div", { className: "find" }, field, mic), scroll);
   }
   function list(s) {
-    const items = order(select(s));
+    const items = order(select(s), sort);
     const sorter = row("sort", "Sort", null, SORTS[sort], () => {
       const keys = Object.keys(SORTS); sort = keys[(keys.indexOf(sort) + 1) % keys.length]; save("sort", sort);
       render(s, "sort"); say.textContent = "Sorted: " + SORTS[sort];
     });
-    const rows = items.map(p => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
-      () => go({ s: "item", id: p.id }), p.f));
+    const rows = items.map(promptRow);
     app.replaceChildren(
       el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })),
       el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []), ...rows,
@@ -83,7 +128,7 @@
   }
   function item(s) {
     const p = prompts.find(x => x.id === s.id);
-    if (!p) return home();
+    if (!p) { cur = { s: "home" }; return home(cur); }
     const body = el("div", { className: "text", id: "text", tabIndex: 0 });
     body.setAttribute("role", "region"); body.setAttribute("aria-label", "Prompt");
     (p.x ? p.x.split(/\n+/) : ["This prompt is for members.", "Join or sign in at aiskillteam.com on your phone or computer to read it."])

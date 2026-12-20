@@ -15,6 +15,9 @@ button b{font-weight:600;display:block;overflow-wrap:anywhere}
 button small{color:#b9c4bd;font-size:22px;display:block}
 button i{font-style:normal;color:#b9c4bd;font-size:22px;white-space:nowrap}
 input::placeholder{color:#b9c4bd}
+.find{position:relative;margin:0 4px 8px}
+.find input{padding-right:76px;text-overflow:ellipsis}
+.mic{position:absolute;right:22px;top:50%;width:36px;height:36px;margin-top:-18px;background:url(mic.svg) center/contain no-repeat;pointer-events:none}
 h2{font-size:22px;color:#8fe3a8;margin:10px 8px 0;font-weight:600}
 :focus{outline:none}
 :focus-visible,.on,button:focus,input:focus,.text:focus{border-color:#8fe3a8;background:#24382c}
