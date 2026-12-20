@@ -12,7 +12,7 @@
   const packet = (head, body) => { const h = [head, ...len(body.length)], out = new Uint8Array(h.length + body.length); out.set(h); out.set(body, h.length); return out; };
 
   // A minimal MQTT 3.1.1 client: connect, subscribe, publish at most once, keep alive, reconnect.
-  function broker(url, topic, onPayload, onState) {
+  function broker(url, topics, onPayload, onState) {
     let ws, ready = false, wait = [], timer, ping, buf = new Uint8Array(0), delay = 1000;
     const id = "ast" + crypto.getRandomValues(new Uint32Array(2)).join("");
     const connect = () => {
@@ -27,7 +27,7 @@
           do { if (i >= buf.length) return; d = buf[i++]; n += (d & 127) * m; m *= 128; } while (d & 128);
           if (buf.length < i + n) return;
           const type = buf[0] & 0xf0, qos = (buf[0] >> 1) & 3, body = buf.subarray(i, i + n); buf = buf.slice(i + n);
-          if (type === 0x20) { if (body[1] === 0) ws.send(packet(0x82, [0, 1, ...str(topic), 0])); else ws.close(); }
+          if (type === 0x20) { if (body[1] === 0) ws.send(packet(0x82, [0, 1, ...topics.flatMap(t => [...str(t), 0])])); else ws.close(); }
           else if (type === 0x90) {
             ready = true; delay = 1000; onState(true);
             wait.splice(0).forEach(f => f(true));
@@ -45,12 +45,12 @@
     connect();
     return {
       ready: ms => ready ? Promise.resolve(true) : new Promise(f => { wait.push(f); setTimeout(() => f(false), ms); }),
-      publish: text => { if (!ready) return false; ws.send(packet(0x30, [...str(topic), ...enc.encode(text)])); return true; },
+      publish: (text, to, keep) => { if (!ready) return false; ws.send(packet(keep ? 0x31 : 0x30, [...str(to), ...enc.encode(text)])); return true; },
       up: () => ready,
     };
   }
 
-  async function open(keyText) {
+  async function open(keyText, { tray = false } = {}) {
     const raw = bytes(keyText);
     const base = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
     const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: enc.encode("aiskillteam-handoff-v1") },
@@ -73,12 +73,17 @@
       for (const [k, t] of seen) if (Date.now() - t > 10 * 60e3) seen.delete(k);
       listeners.forEach(f => f(m));
     };
-    const conns = BROKERS.map(u => broker(u, topic, onPayload, () => { const up = conns?.some(c => c.up()); states.forEach(f => f(up)); }));
-    async function send(msg) {
+    // The newest prompt is also kept, encrypted, on a second channel, so a phone that opens the tray
+    // a little later still finds it. The computer helper doesn't read that one, so nothing is placed twice.
+    const last = topic + "/last";
+    const conns = BROKERS.map(u => broker(u, tray ? [topic, last] : [topic], onPayload, () => { const up = conns?.some(c => c.up()); states.forEach(f => f(up)); }));
+    async function send(msg, { keep = false } = {}) {
       if (!conns.some(c => c.up())) await Promise.race(conns.map(c => c.ready(5000).then(ok => ok || new Promise(() => {})))
         .concat(new Promise(f => setTimeout(f, 5000))));
       const text = await seal(msg);
-      if (!conns.map(c => c.publish(text)).some(Boolean)) throw new Error("offline");
+      const sent = conns.map(c => c.publish(text, topic)).some(Boolean);
+      if (keep) conns.forEach(c => c.ready(10000).then(up => up && c.publish(text, last, true)));   // each broker as it connects
+      if (!sent) throw new Error("offline");
     }
     function listen(onMessage, onState = () => {}) {
       listeners.add(onMessage); states.add(onState); onState(conns.some(c => c.up()));

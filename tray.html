@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0A1528">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Prompt Tray">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Prompt Tray</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0A1528;color:#fff;font:17px/1.45 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 16px 40px}
+header{display:flex;align-items:center;gap:12px;padding:18px 0 6px}
+header img{width:40px;height:40px;border-radius:9px}
+h1{font-size:22px;margin:0}
+#state{color:#9fb0c8;font-size:14px;margin:0 0 16px}
+#state.on::before{content:"● ";color:#8fe3a8}#state.off::before{content:"● ";color:#ffb4a8}
+.card{background:#14233c;border-radius:16px;padding:16px;margin:0 0 14px}
+.card h2{font-size:18px;margin:0 0 2px}
+.meta{color:#9fb0c8;font-size:14px;margin:0 0 10px}
+.text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:9.5em;overflow:hidden;color:#dbe4f0;font-size:15px;margin:0 0 12px;position:relative}
+.text.open{max-height:none}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:12px 16px;color:#0A1528;background:#fff;flex:1;min-width:120px}
+button.ghost{background:#24365a;color:#fff}
+.none{color:#9fb0c8;text-align:center;padding:40px 10px}
+#lock{color:#ffb4a8}
+</style>
+</head>
+<body>
+<header><img src="icon-192.png" alt=""><h1>Prompt Tray</h1></header>
+<p id="state" class="off">Connecting…</p>
+<main id="list"></main>
+<script src="handoff.js?v=8"></script>
+<script>
+(async () => {
+  // Prompts sent from the owner's glasses arrive here. Copy one, open the AI app, paste, and you press Send.
+  const list = document.getElementById("list"), state = document.getElementById("state");
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const linkKey = new URLSearchParams(location.hash.slice(1)).get("k");
+  if (linkKey) { save("key", linkKey); history.replaceState(null, "", location.pathname); }
+  const key = load("key", null);
+  if (!key) { state.className = ""; state.id = "lock"; state.textContent = "Open your private link on this phone once to unlock the tray."; return; }
+  const APPS = { ChatGPT: "https://chatgpt.com/", Gemini: "https://gemini.google.com/app", Claude: "https://claude.ai/new",
+    Grok: "https://grok.com/", Perplexity: "https://www.perplexity.ai/", "Microsoft Copilot": "https://copilot.microsoft.com/",
+    "Meta AI": "https://www.meta.ai/", NotebookLM: "https://notebooklm.google.com/", Canva: "https://www.canva.com/" };
+  let items = load("tray", []);
+  const when = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  async function copy(text, button) {
+    try { await navigator.clipboard.writeText(text); }
+    catch { const t = el("textarea", { value: text }); document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
+    const was = button.textContent; button.textContent = "Copied"; setTimeout(() => button.textContent = was, 1500);
+  }
+  function draw() {
+    if (!items.length) { list.replaceChildren(el("p", { className: "none", textContent: "Double pinch a prompt on your glasses. It will show up here." })); return; }
+    list.replaceChildren(...items.map(p => {
+      const text = el("div", { className: "text", textContent: p.x, onclick: () => text.classList.toggle("open") });
+      const url = APPS[p.app] ?? Object.entries(APPS).find(([k]) => String(p.app).includes(k))?.[1];
+      const copyBtn = el("button", { className: url ? "ghost" : "", textContent: "Copy", onclick: e => copy(p.x, e.currentTarget) });
+      const go = url ? el("button", { textContent: `Copy & open ${p.app}`, onclick: async e => { await copy(p.x, e.currentTarget); location.href = url; } }) : "";
+      return el("section", { className: "card" }, el("h2", { textContent: p.title || "Prompt" }),
+        el("p", { className: "meta", textContent: `${p.app ?? ""} · ${when(p.at)}` }), text, el("div", { className: "row" }, copyBtn, go));
+    }));
+  }
+  draw();
+  const h = await Handoff.open(key, { tray: true });
+  h.listen(m => {
+    if (m?.type !== "use" || m.to !== "phone" || typeof m.x !== "string") return;
+    if (!items.some(p => p.n === m.n)) {
+      items = [{ n: m.n, title: m.title, app: m.app, x: m.x, at: m.ts || Date.now() }, ...items].slice(0, 20);
+      save("tray", items); draw(); scrollTo(0, 0);
+      navigator.vibrate?.(60);
+    }
+    if (Date.now() - m.ts < 60e3) h.send({ type: "done", n: m.n, ok: true, where: "phone" }).catch(() => {});
+  }, up => { state.className = up ? "on" : "off"; state.textContent = up ? "Ready for prompts from your glasses" : "Reconnecting…"; });
+})();
+</script>
+</body>
+</html>

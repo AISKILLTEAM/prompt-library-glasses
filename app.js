@@ -56,12 +56,12 @@
     }
     return handoff;
   };
-  async function sendToComputer(p, button) {
+  async function sendTo(p, to, button) {
     const show = t => { if (button.isConnected) button.textContent = t; say.textContent = t; };
-    show("Sending…");
+    show(to === "phone" ? "Sending to your phone…" : "Sending to your computer…");
     try {
       const h = await link(), n = crypto.randomUUID();
-      const msg = { type: "use", n, id: p.id, app: p.g, title: p.t, ts: Date.now() };
+      const msg = { type: "use", to, n, id: p.id, app: p.g, title: p.t, ts: Date.now() };
       if (p.x.length < 20000) msg.x = p.x;          // the text travels with it, encrypted
       let got = false;
       const done = new Promise(ok => {
@@ -69,13 +69,28 @@
         heard.set(n, () => { got = true; show(`Placing it in ${p.g}…`); setTimeout(() => ok(null), 25000); });   // a new chat tab can take a while
         setTimeout(() => { if (!got) ok(null); }, 6000);
       });
-      await h.send(msg);
+      await h.send(msg, { keep: to === "phone" });   // the phone may open the tray later, so its copy is kept
       const m = await done; waiting.delete(n); heard.delete(n);
-      show(!m ? (got ? "Your computer has it. Check the chat window." : "No answer. Is your computer on, with the helper running?")
-        : m.ok ? `In ${m.where}. Press Enter on your computer.` : `Your computer couldn't place it${m.where ? " in " + m.where : ""}.`);
+      show(to === "phone"
+        ? (m ? "On your phone. Tap Copy in Prompt Tray." : "Sent. Open Prompt Tray on your phone to see it.")
+        : m?.ok ? `In ${m.where}. Press Enter on your computer.`
+        : m ? `Your computer couldn't place it${m.where ? " in " + m.where : ""}.`
+        : got ? "Your computer has it. Check the chat window."
+        : "No answer. Is your computer on, with the helper running?");
     } catch { show("Couldn't send. Check your connection."); }
-    setTimeout(() => { if (button.isConnected) button.textContent = "Send to computer"; }, 6000);
+    setTimeout(() => { if (button.isConnected) button.textContent = "Send…"; }, 6000);
   }
+  // Send asks where to: the computer or the phone. Back closes the choice.
+  let closeChoice = null;
+  function choose(p, use, dock, fav) {
+    const back = () => { closeChoice = null; dock.replaceChildren(use, fav); focus(use); };
+    const pick = to => () => { back(); sendTo(p, to, use); };
+    dock.replaceChildren(el("button", { id: "to-computer", type: "button", textContent: "Send to computer", onclick: pick("computer") }),
+      el("button", { id: "to-phone", type: "button", textContent: "Send to phone", onclick: pick("phone") }));
+    closeChoice = back; focus(document.getElementById("to-computer"));
+    say.textContent = "Send to computer or phone?";
+  }
+
 
   const SORTS = { free: "Free first", az: "A to Z", za: "Z to A", group: "By topic or app" };
   const SEARCH_SORTS = { best: "Best match", ...SORTS };
@@ -205,6 +220,7 @@
     body.setAttribute("role", "region"); body.setAttribute("aria-label", "Prompt");
     (p.x ? p.x.split(/\n+/) : ["This prompt is for members.", "Join or sign in at aiskillteam.com on your phone or computer to read it."])
       .forEach(t => body.append(el("p", { textContent: t })));
+    const dock = el("div", { className: "dock" });
     const label = () => favs.has(p.id) ? "★ Remove favorite" : "Add to favorites";
     const fav = el("button", { id: "fav", type: "button", textContent: label(), onclick: () => {
       favs.has(p.id) ? favs.delete(p.id) : favs.add(p.id); save("favs", [...favs]);
@@ -212,9 +228,12 @@
     } });
     app.replaceChildren(el("header", {}, el("h1", { textContent: p.t }),
         s.deck?.length > 1 ? el("span", { id: "place", textContent: `‹ ${s.deck.indexOf(p.id) + 1} of ${s.deck.length} ›` }) : null),
-      el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body,
-      el("div", { className: "dock" }, ...(key && p.x ? [el("button", { id: "use", type: "button", textContent: "Send to computer",
-        onclick: e => sendToComputer(p, e.currentTarget) })] : []), fav));
+      el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body, dock);
+    if (key && p.x) {
+      const use = el("button", { id: "use", type: "button", textContent: "Send…", onclick: () => choose(p, use, dock, fav) });
+      dock.prepend(use);
+    }
+    dock.append(fav);
   }
 
   function flip(step) {
@@ -230,7 +249,7 @@
   const stops = () => [...app.querySelectorAll("button,input,[tabindex='0']")];
   const focus = n => { if (n) { n.focus({ preventScroll: true }); app.querySelector(".on")?.classList.remove("on"); n.classList.add("on"); n.scrollIntoView({ block: "nearest" }); } };
   function render(s, focusId) {
-    cur = s; rest = null; ({ home, list, item }[s.s] ?? home)(s);
+    cur = s; rest = null; closeChoice = null; ({ home, list, item }[s.s] ?? home)(s);
     focus((focusId && find(focusId)) || stops().find(n => n.id !== "sort") || stops()[0]);
   }
   function go(next) {
@@ -256,13 +275,13 @@
   });
   addEventListener("keydown", e => {
     const a = document.activeElement;
-    if (e.key === "Escape") { e.preventDefault(); if (cur.s !== "home") history.back(); return; }
+    if (e.key === "Escape") { e.preventDefault(); if (closeChoice) closeChoice(); else if (cur.s !== "home") history.back(); return; }
     if (cur.s === "item") {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); flip(e.key === "ArrowRight" ? 1 : -1); return; }
       if (e.key === "Enter" && a?.id === "text") {
         e.preventDefault(); if (e.repeat) return;
         const use = document.getElementById("use");
-        if (!use) return;                           // one pinch does nothing; two quick pinches send it
+        if (!use) return;                           // one pinch does nothing; two quick pinches ask where to send it
         if (pinch) { clearTimeout(pinch); pinch = null; use.click(); return; }
         pinch = setTimeout(() => { pinch = null; }, 450);
         return;
