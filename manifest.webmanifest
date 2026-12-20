@@ -1,0 +1,11 @@
+{
+  "name": "Prompt Library",
+  "short_name": "Prompts",
+  "description": "Browse, search and sort the AI SKILL TEAM prompt library.",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "widgets": [{ "id": "free-prompts", "name": "Prompts", "url": "widgets/prompts.html", "l2_url": "index.html?view=free" }]
+}
