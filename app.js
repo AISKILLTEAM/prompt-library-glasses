@@ -36,8 +36,11 @@
       return true;
     } catch { return false; }
   }
-  const linkKey = new URLSearchParams(location.hash.slice(1)).get("k");
-  if (linkKey) history.replaceState(history.state, "", location.pathname + location.search);
+  // The key can come after # (never sent to the server) or, for app installers that drop that part,
+  // as ?k= in the address. Either way it is saved on the device and removed from the address bar.
+  const query = new URLSearchParams(location.search);
+  const linkKey = new URLSearchParams(location.hash.slice(1)).get("k") ?? query.get("k");
+  if (linkKey) { query.delete("k"); history.replaceState(history.state, "", location.pathname + (query.size ? "?" + query : "")); }
   // The menu shows at once with the free prompts; the full collection is unlocked meanwhile.
   let key = null;
   const opening = (async () => {
