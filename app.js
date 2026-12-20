@@ -9,11 +9,18 @@
   let unlocked = false;
   async function unlock(key) {
     try {
+      app.textContent = "Opening your library…";
+      await new Promise((done, fail) => {       // a large file, so only devices with a key download it
+        const s = document.createElement("script");
+        s.src = "library.js?v=4"; s.onload = done; s.onerror = fail; document.head.append(s);
+      });
       const bytes = b => Uint8Array.from(atob(b.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
       const k = await crypto.subtle.importKey("raw", bytes(key), "AES-GCM", false, ["decrypt"]);
       const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(window.VAULT.iv) }, k, bytes(window.VAULT.data));
-      const texts = JSON.parse(new TextDecoder().decode(plain));
+      const { texts, extra } = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
       for (const p of prompts) p.x = texts[p.id] ?? p.x;
+      prompts.push(...extra);
+      topics.push(...[...new Set(extra.map(p => p.g))].filter(g => !topics.includes(g) && !apps.includes(g)).sort());
       return true;
     } catch { return false; }
   }
@@ -30,8 +37,9 @@
   const FILLER = new Set("a about all an and any are at by can could find for from get give have help i in is it like look looking me my need of on or please prompt related search show some something that the to topic up want with would you".split(" "));
   const wordsOf = t => (t.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [])
     .map(w => w.length > 4 && w.endsWith("ies") ? w.slice(0, -3) + "y" : w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w);
-  const index = new Map(prompts.map(p => [p.id, { title: wordsOf(p.t), group: wordsOf(`${p.g} ${p.n}`), text: wordsOf(p.x ?? "") }]));
+  let index;                                    // built on the first search, so opening the app stays quick
   function search(q) {
+    index ??= new Map(prompts.map(p => [p.id, { title: wordsOf(p.t), group: wordsOf(`${p.g} ${p.n}`), text: [...new Set(wordsOf(p.x ?? ""))] }]));
     const said = [...new Set(wordsOf(q))], key = said.filter(w => !FILLER.has(w)), words = key.length ? key : said;
     const has = (list, w) => list.some(x => w.length < 3 ? x === w : x.startsWith(w));
     const hits = prompts.map(p => {
@@ -70,6 +78,21 @@
   const promptRow = (p, _, list) => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
     () => go({ s: "item", id: p.id, deck: list.map(x => x.id) }), p.f);
 
+  // Long lists are drawn in sections: the next one is added as the wearer nears the end.
+  const PAGE = 250;
+  let rest = null;
+  function more() {
+    if (!rest?.items.length) return false;
+    rest.box.append(...rest.items.splice(0, PAGE).map(p => promptRow(p, 0, rest.all)));
+    return true;
+  }
+  const fillRows = (box, all) => { rest = { box, all, items: [...all] }; more(); };
+  const find = id => {
+    let n = document.getElementById(id);
+    while (!n && rest?.items.some(p => "p-" + p.id === id) && more()) n = document.getElementById(id);
+    return n;
+  };
+
   function home(s) {
     const open = k => () => go({ s: "list", k });
     const count = k => String(select({ k }).length);
@@ -82,7 +105,7 @@
     const scroll = el("div", { className: "scroll" });
     const fill = () => {
       const q = cur.q;
-      scroll.scrollTop = 0;
+      scroll.scrollTop = 0; rest = null;
       if (!q) {
         scroll.replaceChildren(
           row("all", "All prompts", null, count("all"), open("all")),
@@ -99,8 +122,9 @@
         row("sort", label, null, SEARCH_SORTS[searchSort], () => {
           const keys = Object.keys(SEARCH_SORTS); searchSort = keys[(keys.indexOf(searchSort) + 1) % keys.length];
           render(cur, "sort"); say.textContent = "Sorted: " + SEARCH_SORTS[searchSort];
-        }), ...found.map(promptRow)]
+        })]
         : [el("div", { className: "none", id: "none", tabIndex: 0, textContent: "No prompts found. Try another topic." })]));
+      fillRows(scroll, found);
     };
     field.addEventListener("input", () => {
       const q = field.value.trim(), next = { s: "home", q };
@@ -120,12 +144,11 @@
       const keys = Object.keys(SORTS); sort = keys[(keys.indexOf(sort) + 1) % keys.length]; save("sort", sort);
       render(s, "sort"); say.textContent = "Sorted: " + SORTS[sort];
     });
-    const rows = items.map(promptRow);
-    app.replaceChildren(
-      el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })),
-      el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []), ...rows,
+    const scroll = el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []),
         ...(items.length ? [] : [el("div", { className: "none", id: "none", tabIndex: 0,
-          textContent: s.k === "favs" ? "No favorites yet. Open a prompt and choose Add to favorites." : "No prompts found. Go back and try another word." })])));
+          textContent: s.k === "favs" ? "No favorites yet. Open a prompt and choose Add to favorites." : "No prompts found. Go back and try another word." })]));
+    fillRows(scroll, items);
+    app.replaceChildren(el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })), scroll);
   }
   function item(s) {
     const p = prompts.find(x => x.id === s.id);
@@ -157,8 +180,8 @@
   const stops = () => [...app.querySelectorAll("button,input,[tabindex='0']")];
   const focus = n => { if (n) { n.focus({ preventScroll: true }); app.querySelector(".on")?.classList.remove("on"); n.classList.add("on"); n.scrollIntoView({ block: "nearest" }); } };
   function render(s, focusId) {
-    cur = s; ({ home, list, item }[s.s] ?? home)(s);
-    focus((focusId && document.getElementById(focusId)) || stops().find(n => n.id !== "sort") || stops()[0]);
+    cur = s; rest = null; ({ home, list, item }[s.s] ?? home)(s);
+    focus((focusId && find(focusId)) || stops().find(n => n.id !== "sort") || stops()[0]);
   }
   function go(next) {
     history.replaceState({ ...cur, at: document.activeElement?.id }, "");
@@ -168,8 +191,12 @@
   addEventListener("focusin", e => { app.querySelector(".on")?.classList.remove("on"); e.target.classList.add("on"); });
   addEventListener("popstate", e => { const s = e.state ?? { s: "home" };
     const row = cur.s === "item" && "p-" + cur.id; render(s, s.at);
-    if (row) focus(document.getElementById(row)); // land on the card last viewed
+    if (row) focus(find(row)); // land on the card last viewed
   });
+  addEventListener("scroll", e => {
+    const b = e.target;
+    if (b === rest?.box && b.scrollHeight - b.scrollTop - b.clientHeight < 1500) more();
+  }, true);
   let touch;
   addEventListener("touchstart", e => { touch = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
   addEventListener("touchend", e => {
@@ -192,7 +219,8 @@
       const room = dir > 0 ? a.scrollHeight - a.clientHeight - a.scrollTop : a.scrollTop;
       if (room > 2) { a.scrollTop += dir * 150; return; }
     }
-    const all = stops(), i = all.indexOf(a);
+    let all = stops(), i = all.indexOf(a);
+    if (dir > 0 && i >= all.length - 10 && more()) all = stops();
     const n = all[i < 0 ? 0 : Math.max(0, Math.min(all.length - 1, i + dir))];
     focus(n); if (n === all[0]) n.closest(".scroll")?.scrollTo(0, 0);
   });
