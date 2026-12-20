@@ -66,8 +66,9 @@
   };
   const name = s => ({ all: "All prompts", free: "Free prompts", favs: "Favorites" }[s.k] ?? s.k);
 
-  const promptRow = p => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
-    () => go({ s: "item", id: p.id }), p.f);
+  // A prompt opens as a card in the list it came from, so left and right can flip through that list.
+  const promptRow = (p, _, list) => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
+    () => go({ s: "item", id: p.id, deck: list.map(x => x.id) }), p.f);
 
   function home(s) {
     const open = k => () => go({ s: "list", k });
@@ -138,8 +139,19 @@
       favs.has(p.id) ? favs.delete(p.id) : favs.add(p.id); save("favs", [...favs]);
       fav.textContent = label(); say.textContent = favs.has(p.id) ? "Added to favorites" : "Removed from favorites";
     } });
-    app.replaceChildren(el("header", {}, el("h1", { textContent: p.t })),
+    app.replaceChildren(el("header", {}, el("h1", { textContent: p.t }),
+        s.deck?.length > 1 ? el("span", { id: "place", textContent: `‹ ${s.deck.indexOf(p.id) + 1} of ${s.deck.length} ›` }) : null),
       el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body, el("div", { className: "dock" }, fav));
+  }
+
+  function flip(step) {
+    const { deck, id } = cur;
+    if (!(deck?.length > 1)) return;
+    const next = { ...cur, id: deck[(deck.indexOf(id) + step + deck.length) % deck.length] };
+    history.replaceState(next, "");               // Back still returns to the list
+    render(next, document.activeElement?.id === "fav" ? "fav" : "text");
+    const p = prompts.find(x => x.id === next.id);
+    say.textContent = `${p.t}, ${deck.indexOf(p.id) + 1} of ${deck.length}`;
   }
 
   const stops = () => [...app.querySelectorAll("button,input,[tabindex='0']")];
@@ -154,10 +166,24 @@
   }
   // :focus styles can be off until the page first gets input, so mark the selection ourselves
   addEventListener("focusin", e => { app.querySelector(".on")?.classList.remove("on"); e.target.classList.add("on"); });
-  addEventListener("popstate", e => { const s = e.state ?? { s: "home" }; render(s, s.at); });
+  addEventListener("popstate", e => { const s = e.state ?? { s: "home" };
+    const row = cur.s === "item" && "p-" + cur.id; render(s, s.at);
+    if (row) focus(document.getElementById(row)); // land on the card last viewed
+  });
+  let touch;
+  addEventListener("touchstart", e => { touch = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+  addEventListener("touchend", e => {
+    if (!touch || cur.s !== "item") return;
+    const x = e.changedTouches[0].clientX - touch.clientX, y = e.changedTouches[0].clientY - touch.clientY;
+    if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) flip(x < 0 ? 1 : -1);
+  });
   addEventListener("keydown", e => {
     const a = document.activeElement;
     if (e.key === "Escape") { e.preventDefault(); if (cur.s !== "home") history.back(); return; }
+    if (cur.s === "item") {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); flip(e.key === "ArrowRight" ? 1 : -1); return; }
+      if (e.key === "Enter" && a?.id === "text") { e.preventDefault(); if (!e.repeat) document.getElementById("fav").click(); return; }
+    }
     const dir = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!dir) return;
     if (a?.id === "search" && (e.key === "ArrowLeft" || e.key === "ArrowRight") && a.value) return;
