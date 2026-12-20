@@ -7,16 +7,28 @@
   // The owner's private link ends in #k=<key>. It decrypts the member prompts on this device only.
   // The key is remembered here, so the widget and later launches stay unlocked.
   let unlocked = false;
+  // The collection is a large file, so only devices with a key download it, and they keep a copy:
+  // later launches open from that copy at once and fetch a fresh one quietly for next time.
+  async function vault() {
+    const url = "library.js?v=4", parse = t => JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+    let box = null; try { box = await caches.open("vault"); } catch { /* no storage here */ }
+    const saved = await box?.match(url).catch(() => null);
+    const fresh = () => fetch(url, { cache: "no-cache" }).then(async r => {
+      if (!r.ok) throw new Error("library " + r.status);
+      const t = await r.text(); box?.put(url, new Response(t)).catch(() => {}); return t;
+    });
+    if (saved) {
+      try { const v = parse(await saved.text()); setTimeout(() => fresh().catch(() => {}), 5000); return v; }
+      catch { /* damaged copy: use a fresh one */ }
+    }
+    return parse(await fresh());
+  }
   async function unlock(key) {
     try {
-      app.textContent = "Opening your library…";
-      await new Promise((done, fail) => {       // a large file, so only devices with a key download it
-        const s = document.createElement("script");
-        s.src = "library.js?v=4"; s.onload = done; s.onerror = fail; document.head.append(s);
-      });
+      const v = await vault();
       const bytes = b => Uint8Array.from(atob(b.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
       const k = await crypto.subtle.importKey("raw", bytes(key), "AES-GCM", false, ["decrypt"]);
-      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(window.VAULT.iv) }, k, bytes(window.VAULT.data));
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(v.iv) }, k, bytes(v.data));
       const { texts, extra } = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
       for (const p of prompts) p.x = texts[p.id] ?? p.x;
       prompts.push(...extra);
@@ -26,9 +38,13 @@
   }
   const linkKey = new URLSearchParams(location.hash.slice(1)).get("k");
   if (linkKey) history.replaceState(history.state, "", location.pathname + location.search);
+  // The menu shows at once with the free prompts; the full collection is unlocked meanwhile.
   let key = null;
-  if (linkKey && await unlock(linkKey)) { unlocked = true; key = linkKey; save("key", linkKey); }
-  else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); if (unlocked) key = saved; }
+  const opening = (async () => {
+    if (linkKey && await unlock(linkKey)) { unlocked = true; key = linkKey; save("key", linkKey); }
+    else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); if (unlocked) key = saved; }
+    return unlocked;
+  })();
 
   // Send to computer: the AI SKILL TEAM Handoff helper on the owner's computer places the prompt in an
   // open chat box. It never presses Send. Only devices holding the library key can send or read these.
@@ -266,11 +282,20 @@
     focus(n); if (n === all[0]) n.closest(".scroll")?.scrollTo(0, 0);
   });
 
-  link().catch(() => {});
   const view = new URLSearchParams(location.search).get("view");
   if (!history.state && view === "free") {        // opened from the widget: Back still reaches home
     history.replaceState({ s: "home", at: "free" }, ""); history.pushState({ s: "list", k: "free" }, "");
   }
   const first = history.state?.s ? history.state : { s: "home" };
+  if (first.s === "item" && !prompts.some(p => p.id === first.id)) {   // reopened on a member prompt: wait for it
+    app.textContent = "Opening your library…"; await opening;
+  }
   render(first, first.at);
+  if (await opening) {
+    index = undefined;                          // the search index must include the new prompts
+    const at = document.activeElement, field = at?.id === "search" ? [at.selectionStart, at.selectionEnd] : null;
+    render(cur, at?.id);
+    if (field) document.getElementById("search")?.setSelectionRange(...field);
+    link().catch(() => {});
+  }
 })();
