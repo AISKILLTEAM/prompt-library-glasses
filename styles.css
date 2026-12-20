@@ -28,5 +28,7 @@ h2{font-size:22px;color:#8fe3a8;margin:10px 8px 0;font-weight:600}
 .where{color:#b9c4bd;font-size:22px;margin:4px 8px 14px}
 .dock{padding:14px 0 20px}
 .dock button{justify-content:center}
+.dock{display:flex;flex-direction:column;gap:12px}
+#use{background:#123a24}
 .none{padding:24px 12px;color:#b9c4bd}
 #say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

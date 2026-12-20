@@ -26,8 +26,40 @@
   }
   const linkKey = new URLSearchParams(location.hash.slice(1)).get("k");
   if (linkKey) history.replaceState(history.state, "", location.pathname + location.search);
-  if (linkKey && await unlock(linkKey)) { unlocked = true; save("key", linkKey); }
-  else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); }
+  let key = null;
+  if (linkKey && await unlock(linkKey)) { unlocked = true; key = linkKey; save("key", linkKey); }
+  else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); if (unlocked) key = saved; }
+
+  // Send to computer: the AI SKILL TEAM Handoff helper on the owner's computer places the prompt in an
+  // open chat box. It never presses Send. Only devices holding the library key can send or read these.
+  let handoff = null, waiting = new Map(), heard = new Map();
+  const link = async () => {
+    if (!handoff && key && window.Handoff) {    // connects ahead of time, so a send goes out at once
+      handoff = await Handoff.open(key);
+      handoff.listen(m => { if (m?.type === "done") waiting.get(m.n)?.(m); if (m?.type === "got") heard.get(m.n)?.(); });
+    }
+    return handoff;
+  };
+  async function sendToComputer(p, button) {
+    const show = t => { if (button.isConnected) button.textContent = t; say.textContent = t; };
+    show("Sending…");
+    try {
+      const h = await link(), n = crypto.randomUUID();
+      const msg = { type: "use", n, id: p.id, app: p.g, title: p.t, ts: Date.now() };
+      if (p.x.length < 20000) msg.x = p.x;          // the text travels with it, encrypted
+      let got = false;
+      const done = new Promise(ok => {
+        waiting.set(n, ok);
+        heard.set(n, () => { got = true; show(`Placing it in ${p.g}…`); setTimeout(() => ok(null), 25000); });   // a new chat tab can take a while
+        setTimeout(() => { if (!got) ok(null); }, 6000);
+      });
+      await h.send(msg);
+      const m = await done; waiting.delete(n); heard.delete(n);
+      show(!m ? (got ? "Your computer has it. Check the chat window." : "No answer. Is your computer on, with the helper running?")
+        : m.ok ? `In ${m.where}. Press Enter on your computer.` : `Your computer couldn't place it${m.where ? " in " + m.where : ""}.`);
+    } catch { show("Couldn't send. Check your connection."); }
+    setTimeout(() => { if (button.isConnected) button.textContent = "Send to computer"; }, 6000);
+  }
 
   const SORTS = { free: "Free first", az: "A to Z", za: "Z to A", group: "By topic or app" };
   const SEARCH_SORTS = { best: "Best match", ...SORTS };
@@ -164,7 +196,9 @@
     } });
     app.replaceChildren(el("header", {}, el("h1", { textContent: p.t }),
         s.deck?.length > 1 ? el("span", { id: "place", textContent: `‹ ${s.deck.indexOf(p.id) + 1} of ${s.deck.length} ›` }) : null),
-      el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body, el("div", { className: "dock" }, fav));
+      el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body,
+      el("div", { className: "dock" }, ...(key && p.x ? [el("button", { id: "use", type: "button", textContent: "Send to computer",
+        onclick: e => sendToComputer(p, e.currentTarget) })] : []), fav));
   }
 
   function flip(step) {
@@ -197,7 +231,7 @@
     const b = e.target;
     if (b === rest?.box && b.scrollHeight - b.scrollTop - b.clientHeight < 1500) more();
   }, true);
-  let touch;
+  let touch, pinch = null;
   addEventListener("touchstart", e => { touch = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
   addEventListener("touchend", e => {
     if (!touch || cur.s !== "item") return;
@@ -209,7 +243,14 @@
     if (e.key === "Escape") { e.preventDefault(); if (cur.s !== "home") history.back(); return; }
     if (cur.s === "item") {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); flip(e.key === "ArrowRight" ? 1 : -1); return; }
-      if (e.key === "Enter" && a?.id === "text") { e.preventDefault(); if (!e.repeat) document.getElementById("fav").click(); return; }
+      if (e.key === "Enter" && a?.id === "text") {
+        e.preventDefault(); if (e.repeat) return;
+        const use = document.getElementById("use");
+        if (!use) return;                           // one pinch does nothing; two quick pinches send it
+        if (pinch) { clearTimeout(pinch); pinch = null; use.click(); return; }
+        pinch = setTimeout(() => { pinch = null; }, 450);
+        return;
+      }
     }
     const dir = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!dir) return;
@@ -225,6 +266,7 @@
     focus(n); if (n === all[0]) n.closest(".scroll")?.scrollTo(0, 0);
   });
 
+  link().catch(() => {});
   const view = new URLSearchParams(location.search).get("view");
   if (!history.state && view === "free") {        // opened from the widget: Back still reaches home
     history.replaceState({ s: "home", at: "free" }, ""); history.pushState({ s: "list", k: "free" }, "");
