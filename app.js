@@ -1,9 +1,27 @@
-(() => {
+(async () => {
   const { topics, apps, prompts } = window.LIBRARY;
   const app = document.getElementById("app"), say = document.getElementById("say");
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
   let favs = new Set(load("favs", [])), sort = load("sort", "free");
+  // The owner's private link ends in #k=<key>. It decrypts the member prompts on this device only.
+  // The key is remembered here, so the widget and later launches stay unlocked.
+  let unlocked = false;
+  async function unlock(key) {
+    try {
+      const bytes = b => Uint8Array.from(atob(b.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+      const k = await crypto.subtle.importKey("raw", bytes(key), "AES-GCM", false, ["decrypt"]);
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(window.VAULT.iv) }, k, bytes(window.VAULT.data));
+      const texts = JSON.parse(new TextDecoder().decode(plain));
+      for (const p of prompts) p.x = texts[p.id] ?? p.x;
+      return true;
+    } catch { return false; }
+  }
+  const linkKey = new URLSearchParams(location.hash.slice(1)).get("k");
+  if (linkKey) history.replaceState(history.state, "", location.pathname + location.search);
+  if (linkKey && await unlock(linkKey)) { unlocked = true; save("key", linkKey); }
+  else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); }
+
   const SORTS = { free: "Free first", az: "A to Z", za: "Z to A", group: "By topic or app" };
   let cur;
 
@@ -47,7 +65,7 @@
       search,
       el("h2", { textContent: "Topics" }), ...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
       el("h2", { textContent: "AI apps" }), ...apps.map(a => row("a-" + a, a, null, count(a), open(a))));
-    app.replaceChildren(el("header", {}, el("h1", { textContent: "Prompt Library" })), scroll);
+    app.replaceChildren(el("header", {}, el("h1", { textContent: "Prompt Library" }), unlocked ? el("span", { id: "unlocked", textContent: "Unlocked" }) : null), scroll);
   }
   function list(s) {
     const items = order(select(s));
@@ -55,7 +73,7 @@
       const keys = Object.keys(SORTS); sort = keys[(keys.indexOf(sort) + 1) % keys.length]; save("sort", sort);
       render(s, "sort"); say.textContent = "Sorted: " + SORTS[sort];
     });
-    const rows = items.map(p => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : "Members",
+    const rows = items.map(p => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
       () => go({ s: "item", id: p.id }), p.f));
     app.replaceChildren(
       el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })),
