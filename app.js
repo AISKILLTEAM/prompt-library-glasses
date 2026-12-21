@@ -411,18 +411,20 @@
     }
     const choices = el("div", { className: "choices" });
     const show = () => {                              // the options pop up once there's a prompt
-      choices.replaceChildren(...(text.value.trim() ? [better, keep, ...(original != null ? [undo] : [])] : []));
+      choices.replaceChildren(better, keep, ...(original != null ? [undo] : []));
     };
     // Meta's dictation stops after a pause and may hand back only the new words. Each tap on the box
     // continues the prompt: what was already there is kept, and the new words are added after it.
     let before = "";
     text.addEventListener("focus", () => { before = text.value.trim(); });
+    // Nothing on the page changes while the wearer is speaking (changes can end the dictation early):
+    // the buttons are always there, and earlier words are only added back once the panel closes.
     const carryOn = () => {
       const now = text.value.trim();
       if (before && now && !now.startsWith(before.slice(0, 12)) && !before.includes(now)) text.value = before + " " + now;
-      show();
+      before = text.value.trim();
     };
-    text.addEventListener("input", carryOn); text.addEventListener("change", carryOn);
+    text.addEventListener("change", carryOn); text.addEventListener("blur", carryOn);
     show();
     const tip = el("p", { className: "hint", textContent: "Paused too long? Tap the box again and keep talking. Your words are added on." });
     const scroll = el("div", { className: "scroll create" }, field, tip, choices);
