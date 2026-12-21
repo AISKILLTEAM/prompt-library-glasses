@@ -4,6 +4,10 @@
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
   let favs = new Set(load("favs", [])), sort = load("sort", "free");
+  // Prompts the wearer writes themselves. They're kept on these glasses and always sit in My prompts.
+  const mine = load("mine", []);
+  prompts.push(...mine);
+  const keepMine = () => save("mine", mine.map(({ id, t, g, x, n, own }) => ({ id, t, g, x, n, own })));
   // Every prompt is open to all: the full collection is a large file, so it loads after the menu
   // shows, and a saved copy makes later launches instant (a fresh copy is fetched quietly for next time).
   // The owner's private link (#k= or ?k=) now only carries the key that lets these glasses send to their computer.
@@ -301,15 +305,37 @@
       const keys = Object.keys(SORTS); sort = keys[(keys.indexOf(sort) + 1) % keys.length]; save("sort", sort);
       render(s, "sort"); say.textContent = "Sorted: " + SORTS[sort];
     });
-    const scroll = el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []),
+    const creator = row("create", "Create prompt", null, "+", () => go({ s: "create" }));
+    const scroll = el("div", { className: "scroll" }, ...(s.k === "favs" ? [creator] : items.length > 1 ? [sorter] : []),
         ...(items.length ? [] : [el("div", { className: "none", id: "none", tabIndex: 0,
-          textContent: s.k === "favs" ? "Nothing in My prompts yet. Open a prompt and choose Add to My prompts."
+          textContent: s.k === "favs" ? "Nothing in My prompts yet. Choose Create prompt, or open any prompt and choose Add to My prompts."
             : (s.k === "docs" || s.k === "images") && diag.key === "wrong" ? "This app's private key doesn't match. Remove Prompt Library and add it again with your private link."
             : s.k === "docs" ? `No documents yet. Put files in the AI SKILL TEAM Documents folder in your home folder on your Mac. (${(document.querySelector("meta[name=build]")?.content ?? "").slice(8, 12)} · ${key ? "key" : "no key"} · prompts ${diag.lib} · list ${diag.bundle})`
             : s.k === "images" ? docsNote ?? "No images yet. Put pictures in the AI SKILL TEAM Images folder in your home folder on your Mac."
             : "No prompts found. Go back and try another word." })]));
     fillRows(scroll, items);
     app.replaceChildren(el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })), scroll);
+  }
+  // Create prompt: a name and the prompt itself. A pinch on either field opens the glasses' voice and handwriting panel.
+  function create(s) {
+    const title = el("input", { id: "c-name", type: "text", placeholder: "Name it (optional)", autocomplete: "off", enterKeyHint: "next" });
+    const text = el("textarea", { id: "c-text", placeholder: "Say or write your prompt", rows: 5 });
+    title.setAttribute("aria-label", "Prompt name"); text.setAttribute("aria-label", "Prompt text");
+    const wrap = (f, label) => el("label", { className: "field" }, el("small", { textContent: label }), f, el("span", { className: "mic" }));
+    const done = el("button", { id: "c-save", type: "button", textContent: "Save to My prompts", onclick: () => {
+      const x = text.value.trim();
+      if (!x) { say.textContent = "Say or write the prompt first."; focus(text); return; }
+      const t = title.value.trim() || x.split(/\s+/).slice(0, 6).join(" ") + (x.split(/\s+/).length > 6 ? "…" : "");
+      const p = { id: "mine-" + Date.now().toString(36), t, g: "My prompts", x, n: "Created by you", own: true };
+      mine.push(p); prompts.push(p); keepMine();
+      favs.add(p.id); save("favs", [...favs]);
+      const deck = order(select({ k: "favs" }), sort).map(q => q.id);
+      const next = { s: "item", id: p.id, deck };
+      history.replaceState(next, ""); render(next, "text");      // Back returns to My prompts
+      say.textContent = "Saved to My prompts";
+    } });
+    const scroll = el("div", { className: "scroll create" }, wrap(title, "Name"), wrap(text, "Prompt"), done);
+    app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
   function item(s) {
     const p = byId(s.id);
@@ -320,14 +346,19 @@
       : p.x ? p.x.split(/\n+/) : ["This prompt is for members.", "Join or sign in at aiskillteam.com on your phone or computer to read it."])
       .forEach(t => body.append(el("p", { textContent: t })));
     const dock = el("div", { className: "dock" });
-    const label = () => favs.has(p.id) ? "★ Remove from My prompts" : "Add to My prompts";
+    const label = () => p.own ? "Delete this prompt" : favs.has(p.id) ? "★ Remove from My prompts" : "Add to My prompts";
     const fav = el("button", { id: "fav", type: "button", textContent: label(), onclick: () => {
+      if (p.own) {                                  // a prompt you made is deleted, after a second press to confirm
+        if (fav.dataset.sure !== "1") { fav.dataset.sure = "1"; fav.textContent = "Press again to delete"; say.textContent = fav.textContent; return; }
+        mine.splice(mine.indexOf(p), 1); prompts.splice(prompts.indexOf(p), 1); keepMine();
+        favs.delete(p.id); save("favs", [...favs]); say.textContent = "Prompt deleted"; history.back(); return;
+      }
       favs.has(p.id) ? favs.delete(p.id) : favs.add(p.id); save("favs", [...favs]);
       fav.textContent = label(); say.textContent = favs.has(p.id) ? "Added to My prompts" : "Removed from My prompts";
     } });
     app.replaceChildren(el("header", {}, el("h1", { textContent: p.t }),
         s.deck?.length > 1 ? el("span", { id: "place", textContent: `‹ ${s.deck.indexOf(p.id) + 1} of ${s.deck.length} ›` }) : null),
-      el("div", { className: "where", textContent: p.doc ? `${p.n} · double pinch to attach` : `${p.g} · ${p.n}` }), body, dock);
+      el("div", { className: "where", textContent: p.doc ? `${p.n} · double pinch to attach` : p.own ? "Created by you" : `${p.g} · ${p.n}` }), body, dock);
     if (p.doc) showPreview(p, body);
     if (key && (p.x || p.doc)) {
       const use = el("button", { id: "use", type: "button", textContent: "Send to computer", onclick: () => sendTo(p, "computer", use) });
@@ -350,7 +381,7 @@
   const stops = () => [...app.querySelectorAll("button,input,[tabindex='0']")];
   const focus = n => { if (n) { n.focus({ preventScroll: true }); app.querySelector(".on")?.classList.remove("on"); n.classList.add("on"); n.scrollIntoView({ block: "nearest" }); } };
   function render(s, focusId) {
-    cur = s; rest = null; ({ home, list, item }[s.s] ?? home)(s);
+    cur = s; rest = null; ({ home, list, item, create }[s.s] ?? home)(s);
     focus((focusId && find(focusId)) || stops().find(n => n.id !== "sort") || stops()[0]);
   }
   function go(next) {
@@ -390,7 +421,8 @@
     }
     const dir = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!dir) return;
-    if (a?.id === "search" && (e.key === "ArrowLeft" || e.key === "ArrowRight") && a.value) return;
+    if ((a?.id === "search" || a?.id === "c-name" || a?.id === "c-text") && (e.key === "ArrowLeft" || e.key === "ArrowRight") && a.value) return;
+    if (a?.id === "c-text" && a.value && a.scrollHeight > a.clientHeight && (dir > 0 ? a.selectionEnd < a.value.length : a.selectionStart > 0)) return;
     e.preventDefault();
     if (a?.id === "text") {                       // long prompts scroll before focus moves on
       const room = dir > 0 ? a.scrollHeight - a.clientHeight - a.scrollTop : a.scrollTop;
