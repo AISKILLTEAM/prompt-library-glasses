@@ -344,6 +344,8 @@
   if (!history.state && view === "free") {        // opened from the widget: Back still reaches home
     history.replaceState({ s: "home", at: "free" }, ""); history.pushState({ s: "list", k: "free" }, "");
   }
+  // After an automatic update the app reopens on the screen the wearer was on.
+  try { const back = JSON.parse(sessionStorage.getItem("resume")); sessionStorage.removeItem("resume"); if (back?.s) history.replaceState(back, ""); } catch { /* none */ }
   const first = history.state?.s ? history.state : { s: "home" };
   if (first.s === "item" && !prompts.some(p => p.id === first.id)) {   // reopened on a member prompt: wait for it
     app.textContent = "Opening your library…"; await opening;
@@ -356,4 +358,23 @@
     if (field) document.getElementById("search")?.setSelectionRange(...field);
     link().catch(() => {});
   }
+
+  // Updates arrive by themselves: version.json names the newest build, and when it differs from the one
+  // running, the app reopens at a fresh address (so no saved copy is reused) on the same screen.
+  const build = document.querySelector("meta[name=build]")?.content;
+  let updating = false;
+  async function checkUpdate() {
+    if (updating || !build || document.hidden) return;
+    try {
+      const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
+      if (!v || v === build || document.activeElement?.id === "search" && document.activeElement.value) return;
+      updating = true;
+      sessionStorage.setItem("resume", JSON.stringify({ ...cur, at: document.activeElement?.id }));
+      const q = new URLSearchParams(location.search); q.set("v", v);
+      location.replace(location.pathname + "?" + q);
+    } catch { /* offline: try again later */ }
+  }
+  setInterval(checkUpdate, 30000);
+  addEventListener("visibilitychange", checkUpdate);
+  setTimeout(checkUpdate, 3000);
 })();
