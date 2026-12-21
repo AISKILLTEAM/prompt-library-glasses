@@ -4,50 +4,39 @@
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
   let favs = new Set(load("favs", [])), sort = load("sort", "free");
-  // The owner's private link ends in #k=<key>. It decrypts the member prompts on this device only.
-  // The key is remembered here, so the widget and later launches stay unlocked.
+  // Every prompt is open to all: the full collection is a large file, so it loads after the menu
+  // shows, and a saved copy makes later launches instant (a fresh copy is fetched quietly for next time).
+  // The owner's private link (#k= or ?k=) now only carries the key that lets these glasses send to their computer.
   let unlocked = false;
-  // The collection is a large file, so only devices with a key download it, and they keep a copy:
-  // later launches open from that copy at once and fetch a fresh one quietly for next time.
-  async function vault() {
-    const url = "library.js?v=4", parse = t => JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+  async function collection() {
+    const url = "library-open.gz?v=1";
     let box = null; try { box = await caches.open("vault"); } catch { /* no storage here */ }
     const saved = await box?.match(url).catch(() => null);
     const fresh = () => fetch(url, { cache: "no-cache" }).then(async r => {
       if (!r.ok) throw new Error("library " + r.status);
-      const t = await r.text(); box?.put(url, new Response(t)).catch(() => {}); return t;
+      const b = await r.arrayBuffer(); box?.put(url, new Response(b)).catch(() => {}); return b;
     });
+    const read = b => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
     if (saved) {
-      try { const v = parse(await saved.text()); setTimeout(() => fresh().catch(() => {}), 5000); return v; }
+      try { const v = await read(await saved.arrayBuffer()); setTimeout(() => fresh().catch(() => {}), 5000); return v; }
       catch { /* damaged copy: use a fresh one */ }
     }
-    return parse(await fresh());
+    return read(await fresh());
   }
-  async function unlock(key) {
+  async function unlock() {
     try {
-      const v = await vault();
-      const bytes = b => Uint8Array.from(atob(b.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
-      const k = await crypto.subtle.importKey("raw", bytes(key), "AES-GCM", false, ["decrypt"]);
-      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(v.iv) }, k, bytes(v.data));
-      const { texts, extra } = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+      const { texts, extra } = await collection();
       for (const p of prompts) p.x = texts[p.id] ?? p.x;
       prompts.push(...extra);
       topics.push(...[...new Set(extra.map(p => p.g))].filter(g => !topics.includes(g) && !apps.includes(g)).sort());
       return true;
     } catch { return false; }
   }
-  // The key can come after # (never sent to the server) or, for app installers that drop that part,
-  // as ?k= in the address. Either way it is saved on the device and removed from the address bar.
   const query = new URLSearchParams(location.search);
   const linkKey = new URLSearchParams(location.hash.slice(1)).get("k") ?? query.get("k");
-  if (linkKey) { query.delete("k"); history.replaceState(history.state, "", location.pathname + (query.size ? "?" + query : "")); }
-  // The menu shows at once with the free prompts; the full collection is unlocked meanwhile.
-  let key = null;
-  const opening = (async () => {
-    if (linkKey && await unlock(linkKey)) { unlocked = true; key = linkKey; save("key", linkKey); }
-    else { const saved = load("key", null); unlocked = !!saved && await unlock(saved); if (unlocked) key = saved; }
-    return unlocked;
-  })();
+  if (linkKey) { query.delete("k"); history.replaceState(history.state, "", location.pathname + (query.size ? "?" + query : "")); save("key", linkKey); }
+  const key = linkKey ?? load("key", null);
+  const opening = (async () => (unlocked = await unlock()))();
 
   // Send to computer: the AI SKILL TEAM Handoff helper on the owner's computer places the prompt in an
   // open chat box. It never presses Send. Only devices holding the library key can send or read these.
