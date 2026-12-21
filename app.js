@@ -425,6 +425,21 @@
       before = text.value.trim();
     };
     text.addEventListener("change", carryOn); text.addEventListener("blur", carryOn);
+    // Troubleshooting: a timeline of what the dictation panel does to the box, sent to the owner's Mac.
+    const t0 = Date.now(), trail = [];
+    let flushT = null;
+    const note = (what, extra = "") => {
+      trail.push(`${((Date.now() - t0) / 1000).toFixed(1)} ${what} ${text.value.length}${extra}`);
+      clearTimeout(flushT); flushT = setTimeout(() => {
+        if (!trail.length) return;
+        const lines = trail.splice(0);
+        link().then(h => h.send({ type: "diag", what: "dictation", lines, ts: Date.now() })).catch(() => {});
+      }, 2500);
+    };
+    for (const ev of ["focus", "blur", "input", "change", "compositionstart", "compositionend", "beforeinput", "pointerdown", "click", "keydown"])
+      text.addEventListener(ev, e => note(ev, e.inputType ? " " + e.inputType : e.key ? " " + e.key : ""));
+    document.addEventListener("visibilitychange", () => document.contains(text) && note("visibility", " " + document.visibilityState));
+    addEventListener("pagehide", () => document.contains(text) && note("pagehide"));
     // Keep listening: when the panel closes after new words, try to open it again on the same box
     // (Meta's panel stops at a pause). It ends when a turn adds nothing, or the wearer leaves.
     let lastLen = 0, again = 0;
