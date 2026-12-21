@@ -58,7 +58,7 @@
     if (!key || !window.Handoff) throw new Error("no key");
     const h = await Handoff.open(key, { docs: true });
     h.listen(m => {
-      if (m?.type === "done") waiting.get(m.n)?.(m);
+      if (m?.type === "done" || m?.type === "enhanced") waiting.get(m.n)?.(m);
       if (m?.type === "got") heard.get(m.n)?.();
       if (m?.type === "docs" && !(m.ts < docsTs)) gotDocs(m);
       if (m?.type === "preview") previews.get(m.id)?.resolve?.(m);
@@ -316,25 +316,57 @@
     fillRows(scroll, items);
     app.replaceChildren(el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })), scroll);
   }
-  // Create prompt: a name and the prompt itself. A pinch on either field opens the glasses' voice and handwriting panel.
+  // Create prompt: one field to speak or write into. When it has text, Enhance prompt (Claude on the
+  // owner's Mac rewrites it into an expert prompt, to review) and Save prompt appear.
   function create(s) {
-    const title = el("input", { id: "c-name", type: "text", placeholder: "Name it (optional)", autocomplete: "off", enterKeyHint: "next" });
-    const text = el("textarea", { id: "c-text", placeholder: "Say or write your prompt", rows: 5 });
-    title.setAttribute("aria-label", "Prompt name"); text.setAttribute("aria-label", "Prompt text");
-    const wrap = (f, label) => el("label", { className: "field" }, el("small", { textContent: label }), f, el("span", { className: "mic" }));
-    const done = el("button", { id: "c-save", type: "button", textContent: "Save to My prompts", onclick: () => {
+    const text = el("textarea", { id: "c-text", placeholder: "Pinch here, then speak your prompt", rows: 6, value: s.x ?? "" });
+    text.setAttribute("aria-label", "Your prompt");
+    let title = s.title ?? "", original = s.original ?? null;
+    const field = el("label", { className: "field" }, text, el("span", { className: "mic" }));
+    const nameOf = x => title || x.split(/\s+/).slice(0, 6).join(" ") + (x.split(/\s+/).length > 6 ? "…" : "");
+    const saveIt = () => {
       const x = text.value.trim();
-      if (!x) { say.textContent = "Say or write the prompt first."; focus(text); return; }
-      const t = title.value.trim() || x.split(/\s+/).slice(0, 6).join(" ") + (x.split(/\s+/).length > 6 ? "…" : "");
-      const p = { id: "mine-" + Date.now().toString(36), t, g: "My prompts", x, n: "Created by you", own: true };
+      if (!x) { say.textContent = "Speak or write your prompt first."; focus(text); return; }
+      const p = { id: "mine-" + Date.now().toString(36), t: nameOf(x), g: "My prompts", x, n: "Created by you", own: true };
       mine.push(p); prompts.push(p); keepMine();
       favs.add(p.id); save("favs", [...favs]);
-      const deck = order(select({ k: "favs" }), sort).map(q => q.id);
-      const next = { s: "item", id: p.id, deck };
+      const next = { s: "item", id: p.id, deck: order(select({ k: "favs" }), sort).map(q => q.id) };
       history.replaceState(next, ""); render(next, "text");      // Back returns to My prompts
       say.textContent = "Saved to My prompts";
+    };
+    const enhanceIt = async () => {
+      const x = text.value.trim();
+      if (!x) { say.textContent = "Speak or write your prompt first."; focus(text); return; }
+      if (!key) { say.textContent = "Enhance needs your computer, which these glasses aren't linked to."; return; }
+      better.disabled = true; better.textContent = "Enhancing…"; say.textContent = "Enhancing your prompt";
+      let m = null;
+      try {
+        const h = await link(), n = crypto.randomUUID();
+        m = await new Promise(ok => { waiting.set(n, ok); setTimeout(() => ok(null), 60000);
+          h.send({ type: "enhance?", n, x, ts: Date.now() }).catch(() => ok(null)); });
+        waiting.delete(n);
+      } catch { m = null; }
+      if (!document.contains(text)) return;           // the wearer left this screen
+      better.disabled = false; better.textContent = "Enhance prompt";
+      if (!m?.ok) { say.textContent = m ? "Couldn't enhance it this time. You can still save it." : "No answer from your computer. You can still save it."; return; }
+      original ??= x; title = m.title || title; text.value = m.text;
+      history.replaceState({ ...cur, x: m.text, title, original }, "");
+      show(); focus(text); text.scrollTop = 0;
+      say.textContent = "Enhanced. Read it over, then save it.";
+    };
+    const better = el("button", { id: "c-enhance", type: "button", textContent: "Enhance prompt", onclick: enhanceIt });
+    const keep = el("button", { id: "c-save", type: "button", textContent: "Save prompt", onclick: saveIt });
+    const undo = el("button", { id: "c-undo", type: "button", textContent: "Use my original", onclick: () => {
+      text.value = original; original = null; title = "";
+      history.replaceState({ ...cur, x: text.value, title: "", original: null }, ""); show(); focus(text);
     } });
-    const scroll = el("div", { className: "scroll create" }, wrap(title, "Name"), wrap(text, "Prompt"), done);
+    const choices = el("div", { className: "choices" });
+    const show = () => {                              // the options pop up once there's a prompt
+      choices.replaceChildren(...(text.value.trim() ? [better, keep, ...(original != null ? [undo] : [])] : []));
+    };
+    text.addEventListener("input", show); text.addEventListener("change", show);
+    show();
+    const scroll = el("div", { className: "scroll create" }, field, choices);
     app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
   function item(s) {
@@ -421,7 +453,7 @@
     }
     const dir = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!dir) return;
-    if ((a?.id === "search" || a?.id === "c-name" || a?.id === "c-text") && (e.key === "ArrowLeft" || e.key === "ArrowRight") && a.value) return;
+    if ((a?.id === "search" || a?.id === "c-text") && (e.key === "ArrowLeft" || e.key === "ArrowRight") && a.value) return;
     if (a?.id === "c-text" && a.value && a.scrollHeight > a.clientHeight && (dir > 0 ? a.selectionEnd < a.value.length : a.selectionStart > 0)) return;
     e.preventDefault();
     if (a?.id === "text") {                       // long prompts scroll before focus moves on
