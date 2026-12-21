@@ -412,11 +412,10 @@
     const choices = el("div", { className: "choices" });
     const show = () => {                              // the options pop up once there's a prompt
       choices.replaceChildren(...(text.value.trim() ? [better, keep, ...(original != null ? [undo] : [])] : []));
-      if (!text.value.trim() && SR) talk.textContent = listening ? "Listening… tap to stop" : "Speak";
     };
     text.addEventListener("input", show); text.addEventListener("change", show);
     show();
-    const scroll = el("div", { className: "scroll create" }, field, ...(SR ? [talk] : []), choices);
+    const scroll = el("div", { className: "scroll create" }, field, choices);
     app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
   function item(s) {
