@@ -1,9 +1,12 @@
 {
   "version": 1,
-  "name": "Prompt Library",
+  "name": "AI SKILL TEAM",
   "description": "AI SKILL TEAM prompts, documents and images on your glasses.",
   "appearance": {
-    "icon": { "src": "../glasses-icon.png", "type": "monochrome" },
+    "icon": {
+      "src": "../glasses-icon.png",
+      "type": "monochrome"
+    },
     "theme_color": "#0A1528"
   }
 }
