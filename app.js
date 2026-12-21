@@ -51,7 +51,12 @@
       if (m?.type === "docs" && !(m.ts < docsTs)) gotDocs(m);
       if (m?.type === "preview") previews.get(m.id)?.resolve?.(m);
     }, up => {                                     // the menu says when the computer can't be reached
-      const set = v => { if (v === linkUp) return; linkUp = v; if (cur?.s === "home" && !cur.q) render(cur, document.activeElement?.id); };
+      const set = v => {
+        if (v === linkUp) return; linkUp = v;
+        if (v) h.send({ type: "hello", n: crypto.randomUUID(), ts: Date.now(), build: document.querySelector("meta[name=build]")?.content,
+          docs: docs.length, favs: favs.size, prompts: prompts.length, ua: navigator.userAgent.slice(0, 160) }).catch(() => {});   // for troubleshooting
+        if (cur?.s === "home" && !cur.q) render(cur, document.activeElement?.id);
+      };
       clearTimeout(downTimer);
       if (up) set(true); else downTimer = setTimeout(() => set(false), 8000);   // brief drops and startup don't count
     });
@@ -205,7 +210,8 @@
     // Under the logo: My prompts, Documents and Images, then Topics with the search box, then the topics.
     const menu = el("div", { className: "menu" },
       row("favs", "My prompts", null, count("favs"), open("favs")),
-      ...(key ? [row("docs", "Documents", linkUp === false ? "Can't reach your computer. Check your phone's connection." : null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
+      ...(key ? [row("docs", "Documents", linkUp === false ? "Can't reach your computer. Check your phone's connection."
+                   : !docs.length ? (linkUp ? "Connected. Waiting for your computer's list…" : "Connecting to your computer…") : null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
                  row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []));
     const find = el("div", { className: "find" }, field, mic);
     const results = el("div", { className: "results" });
@@ -377,7 +383,7 @@
   const build = document.querySelector("meta[name=build]")?.content;
   let updating = false;
   async function checkUpdate() {
-    if (updating || !build || document.hidden) return;
+    if (updating || !build) return;
     try {
       const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
       if (!v || v === build || document.activeElement?.id === "search" && document.activeElement.value) return;
