@@ -66,7 +66,7 @@
       const set = v => {
         if (v === linkUp) return; linkUp = v;
         if (v) h.send({ type: "hello", n: crypto.randomUUID(), ts: Date.now(), build: document.querySelector("meta[name=build]")?.content,
-          docs: docs.length, favs: favs.size, prompts: prompts.length, ua: navigator.userAgent.slice(0, 160) }).catch(() => {});   // for troubleshooting
+          docs: docs.length, favs: favs.size, prompts: prompts.length, ua: navigator.userAgent.slice(0, 160), caps: { gum: !!navigator.mediaDevices?.getUserMedia, sr: !!(self.SpeechRecognition || self.webkitSpeechRecognition), rec: typeof MediaRecorder !== "undefined" } }).catch(() => {});   // for troubleshooting
       };
       clearTimeout(downTimer);
       if (up) set(true); else downTimer = setTimeout(() => set(false), 8000);   // brief drops and startup don't count
