@@ -198,28 +198,33 @@
     const mic = el("span", { className: "mic" });
     mic.setAttribute("aria-hidden", "true");
     const scroll = el("div", { className: "scroll" });
+    // Under the logo: My prompts, Documents and Images, then Topics with the search box, then the topics.
+    const menu = el("div", { className: "menu" },
+      row("favs", "My prompts", null, count("favs"), open("favs")),
+      ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
+                 row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []));
+    const find = el("div", { className: "find" }, field, mic);
+    const results = el("div", { className: "results" });
+    scroll.append(menu, el("h2", { textContent: "Topics" }), find, results);
     const fill = () => {
       const q = cur.q;
-      scroll.scrollTop = 0; rest = null;
+      rest = null;
+      menu.hidden = !!q;                          // while searching, the results sit right under the box
       if (!q) {
-        scroll.replaceChildren(
-          row("favs", "My prompts", null, count("favs"), open("favs")),
-          ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
-                     row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []),
-          el("h2", { textContent: "Topics" }), ...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
+        results.replaceChildren(...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
           el("h2", { textContent: "AI apps" }), ...apps.map(a => row("a-" + a, a, null, count(a), open(a))));
         return;
       }
       const found = order(search(q), searchSort);
       const label = found.length === 1 ? "1 prompt found" : `${found.length} prompts found`;
       say.textContent = label;
-      scroll.replaceChildren(...(found.length ? [
+      results.replaceChildren(...(found.length ? [
         row("sort", label, null, SEARCH_SORTS[searchSort], () => {
           const keys = Object.keys(SEARCH_SORTS); searchSort = keys[(keys.indexOf(searchSort) + 1) % keys.length];
           render(cur, "sort"); say.textContent = "Sorted: " + SEARCH_SORTS[searchSort];
         })]
         : [el("div", { className: "none", id: "none", tabIndex: 0, textContent: "No prompts found. Try another topic." })]));
-      fillRows(scroll, found);
+      fillRows(results, found);
     };
     field.addEventListener("input", () => {
       const q = field.value.trim(), next = { s: "home", q };
@@ -227,11 +232,10 @@
       if (q && !cur.q) {                          // Back clears the search
         history.replaceState({ ...cur, at: "search" }, ""); history.pushState(next, "");
       } else history.replaceState(next, "");
-      searchSort = "best"; cur = next; fill();
+      searchSort = "best"; cur = next; fill(); scroll.scrollTop = 0;
     });
     fill();
-    app.replaceChildren(el("header", {}, el("h1", { className: "brand" }, el("img", { src: "wordmark.svg", alt: "AI SKILL TEAM" }))),
-      el("div", { className: "find" }, field, mic), scroll);
+    app.replaceChildren(el("header", {}, el("h1", { className: "brand" }, el("img", { src: "wordmark.svg", alt: "AI SKILL TEAM" }))), scroll);
   }
   function list(s) {
     const items = order(select(s), sort);
@@ -302,7 +306,7 @@
   });
   addEventListener("scroll", e => {
     const b = e.target;
-    if (b === rest?.box && b.scrollHeight - b.scrollTop - b.clientHeight < 1500) more();
+    if (rest && b.contains?.(rest.box) && b.scrollHeight - b.scrollTop - b.clientHeight < 1500) more();
   }, true);
   let touch, pinch = null;
   addEventListener("touchstart", e => { touch = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });

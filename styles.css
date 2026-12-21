@@ -36,3 +36,6 @@ h1.brand{line-height:0;padding-top:4px}
 h1.brand img{height:34px;width:auto;display:block}
 .text .hint{color:#b9c4bd}
 .doc-img{display:block;width:100%;height:auto;border-radius:12px}
+.menu,.results{display:flex;flex-direction:column;gap:12px}
+.menu[hidden]{display:none}
+.scroll>.find{margin:0}
