@@ -451,7 +451,7 @@
       } else { lastLen = len; }
     });
     show();
-    const tip = el("p", { className: "hint", textContent: "Paused too long? Tap the box again and keep talking. Your words are added on." });
+    const tip = el("p", { className: "hint", id: "c-tip", tabIndex: 0, textContent: "Tap the box when you're ready to talk. Paused too long? Tap it again and keep talking. Your words are added on." });
     const scroll = el("div", { className: "scroll create" }, field, tip, choices);
     app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
@@ -500,7 +500,9 @@
   const focus = n => { if (n) { n.focus({ preventScroll: true }); app.querySelector(".on")?.classList.remove("on"); n.classList.add("on"); n.scrollIntoView({ block: "nearest" }); } };
   function render(s, focusId) {
     cur = s; rest = null; ({ home, list, item, create }[s.s] ?? home)(s);
-    focus((focusId && find(focusId)) || stops().find(n => n.id !== "sort") || stops()[0]);
+    // On Create prompt the box isn't selected at first: selecting it opens Meta's dictation at once,
+    // which would start listening (and time out) before the wearer is ready.
+    focus((focusId && find(focusId)) || (s.s === "create" && find("c-tip")) || stops().find(n => n.id !== "sort") || stops()[0]);
   }
   function go(next) {
     history.replaceState({ ...cur, at: document.activeElement?.id }, "");
