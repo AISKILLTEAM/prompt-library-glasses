@@ -392,12 +392,22 @@
         base = (base + " " + done).replace(/\s+/g, " ").trim();
         if (listening && document.contains(talk)) setTimeout(() => { if (listening) try { listen(); } catch (e) { report(e?.message ?? e); stopTalk(); } }, 150);
       };
+      for (const ev of ["start", "audiostart", "speechstart", "nomatch"]) rec.addEventListener(ev, () => { heard.push(ev); if (ev === "audiostart") gotAudio = true; });
       rec.start();
     }
+    let heard = [], gotAudio = false;
     function startTalk() {
       base = text.value.trim(); listening = true;
       talk.textContent = "Listening… tap to stop"; talk.classList.add("live"); say.textContent = "Listening";
-      try { listen(); } catch (e) { report(e?.message ?? e); stopTalk("Listening isn't available here. Tap the box to use Meta's dictation instead."); }
+      heard = []; gotAudio = false;
+      try { listen(); } catch (e) { report(e?.message ?? e); stopTalk("Listening isn't available here. Tap the box to use Meta's dictation instead."); return; }
+      setTimeout(async () => {                         // nothing from the microphone: find out why, for troubleshooting
+        if (!listening || gotAudio) return;
+        let mic = "untried";
+        try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); mic = "allowed"; st.getTracks().forEach(t => t.stop()); }
+        catch (e) { mic = String(e?.name ?? e); }
+        report("no audio after 4s; events: " + (heard.join(",") || "none") + "; mic: " + mic);
+      }, 4000);
     }
     const choices = el("div", { className: "choices" });
     const show = () => {                              // the options pop up once there's a prompt
