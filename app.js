@@ -161,7 +161,7 @@
       let got = false;
       const done = new Promise(ok => {
         waiting.set(n, ok);
-        heard.set(n, () => { got = true; show(p.doc ? "Attaching it…" : `Placing it in ${p.g}…`); setTimeout(() => ok(null), 25000); });   // a new chat tab can take a while
+        heard.set(n, () => { got = true; show(p.doc ? "Attaching it…" : "Placing it…"); setTimeout(() => ok(null), 25000); });   // a new chat tab can take a while
         setTimeout(() => { if (!got) ok(null); }, 6000);
       });
       await h.send(msg);
@@ -170,6 +170,7 @@
         : m?.why === "no-docs-service" || /^docs /.test(m?.why ?? "") ? "Your computer's Documents service isn't running."
         : m?.why === "not-found" && p.doc ? "That file is no longer in your Documents folder."
         : m?.why === "too-big" ? "That file is too big to attach (over 25 MB)."
+        : m?.why === "needs-permission" ? "Your Mac needs to allow AI SKILL TEAM Paste. Check your Mac's screen."
         : m ? `Your computer couldn't place it${m.where ? " in " + m.where : ""}.`
         : got ? "Your computer has it. Check the chat window."
         : "No answer. Is your computer on, with the helper running?");
