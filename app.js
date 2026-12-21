@@ -38,7 +38,10 @@
     } catch (e) { diag.lib = "error " + String(e?.message ?? e).slice(0, 80); return false; }
   }
   const query = new URLSearchParams(location.search);
-  const linkKey = new URLSearchParams(location.hash.slice(1)).get("k") ?? query.get("k");
+  // The key may come as 64 lowercase hex characters, which survive installers that change letter case.
+  const fromHex = h => /^[0-9a-f]{64}$/i.test(h ?? "") ? btoa(String.fromCharCode(...h.match(/../g).map(x => parseInt(x, 16))))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : h;
+  const linkKey = fromHex(new URLSearchParams(location.hash.slice(1)).get("k") ?? query.get("k"));
   if (linkKey) { query.delete("k"); history.replaceState(history.state, "", location.pathname + (query.size ? "?" + query : "")); save("key", linkKey); }
   const key = linkKey ?? load("key", null);
   const opening = (async () => (unlocked = await unlock()))();
@@ -103,6 +106,13 @@
   let bundleOpened = false, haveCopy = false;
   async function bundle() {
     if (!key) { diag.bundle = "no key"; return; }
+    if (!diag.key) try {                          // a published fingerprint of the right key (it can't be turned back into the key)
+      const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+      const mine = [...new Uint8Array(await crypto.subtle.digest("SHA-256", raw))].map(b => b.toString(16).padStart(2, "0")).join("");
+      const { sha256 } = await (await fetch("key-check.json?t=" + Date.now(), { cache: "no-store" })).json();
+      diag.key = mine === sha256 ? "ok" : "wrong";
+      if (diag.key === "wrong" && cur?.s === "list") render(cur, document.activeElement?.id);
+    } catch { /* checked again next time */ }
     const url = "docs-bundle.json";
     const box = await storage();
     const open = async text => {
@@ -293,6 +303,7 @@
     const scroll = el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []),
         ...(items.length ? [] : [el("div", { className: "none", id: "none", tabIndex: 0,
           textContent: s.k === "favs" ? "Nothing in My prompts yet. Open a prompt and choose Add to My prompts."
+            : (s.k === "docs" || s.k === "images") && diag.key === "wrong" ? "This app's private key doesn't match. Remove Prompt Library and add it again with your private link."
             : s.k === "docs" ? `No documents yet. Put files in the AI SKILL TEAM Documents folder in your home folder on your Mac. (${(document.querySelector("meta[name=build]")?.content ?? "").slice(8, 12)} · ${key ? "key" : "no key"} · prompts ${diag.lib} · list ${diag.bundle})`
             : s.k === "images" ? docsNote ?? "No images yet. Put pictures in the AI SKILL TEAM Images folder in your home folder on your Mac."
             : "No prompts found. Go back and try another word." })]));
