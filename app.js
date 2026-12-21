@@ -428,17 +428,18 @@
     // Troubleshooting: a timeline of what the dictation panel does to the box, sent to the owner's Mac.
     const t0 = Date.now(), trail = [];
     let flushT = null;
-    const note = (what, extra = "") => {
-      trail.push(`${((Date.now() - t0) / 1000).toFixed(1)} ${what} ${text.value.length}${extra}`);
-      clearTimeout(flushT); flushT = setTimeout(() => {
-        if (!trail.length) return;
-        const lines = trail.splice(0);
-        link().then(h => h.send({ type: "diag", what: "dictation", lines, ts: Date.now() })).catch(() => {});
-      }, 2500);
+    const note = (what, extra = "") => {             // sent at once, and kept until sent (the page may be paused or closed)
+      const line = `${new Date().toISOString().slice(11, 22)} ${what} ${text.value.length}${extra}`;
+      const kept = load("dtrail", []); kept.push(line); save("dtrail", kept.slice(-200));
+      link().then(h => h.send({ type: "diag", what: "dictation", lines: [line], ts: Date.now() })).then(() => {
+        save("dtrail", load("dtrail", []).filter(l => l !== line));
+      }).catch(() => {});
     };
     for (const ev of ["focus", "blur", "input", "change", "compositionstart", "compositionend", "beforeinput", "pointerdown", "click", "keydown"])
       text.addEventListener(ev, e => note(ev, e.inputType ? " " + e.inputType : e.key ? " " + e.key : ""));
     document.addEventListener("visibilitychange", () => document.contains(text) && note("visibility", " " + document.visibilityState));
+    addEventListener("blur", () => document.contains(text) && note("window-blur")); addEventListener("focus", () => document.contains(text) && note("window-focus"));
+    note("screen-open");
     addEventListener("pagehide", () => document.contains(text) && note("pagehide"));
     // Keep listening: when the panel closes after new words, try to open it again on the same box
     // (Meta's panel stops at a pause). It ends when a turn adds nothing, or the wearer leaves.
@@ -554,7 +555,9 @@
     focus(n); if (n === all[0]) n.closest(".scroll")?.scrollTo(0, 0);
   });
 
-  if (key) link().then(() => setTimeout(() => { if (!docsTs) askDocs(); }, 3000)).catch(() => {});   // the kept list usually arrives first
+  if (key) link().then(() => setTimeout(() => { if (!docsTs) askDocs(); }, 3000)).catch(() => {});
+  if (key && load("dtrail", []).length) link().then(h => h.send({ type: "diag", what: "dictation-kept", lines: load("dtrail", []), ts: Date.now() }))
+    .then(() => save("dtrail", [])).catch(() => {});   // the kept list usually arrives first
   const view = new URLSearchParams(location.search).get("view");
   if (!history.state && view === "free") {        // opened from the widget: Back still reaches home
     history.replaceState({ s: "home", at: "free" }, ""); history.pushState({ s: "list", k: "free" }, "");
