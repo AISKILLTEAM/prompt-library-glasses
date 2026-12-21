@@ -366,7 +366,7 @@
     // (Meta's dictation panel stops after a short pause). Words are added to what's in the box.
     const SR = self.SpeechRecognition || self.webkitSpeechRecognition;
     let rec = null, listening = false, base = "";
-    const report = err => link().then(h => h.send({ type: "diag", what: "speech", err: String(err).slice(0, 120), ts: Date.now() })).catch(() => {});
+    const report = err => link().then(h => h.send({ type: "diag", n: crypto.randomUUID(), what: "speech", err: String(err).slice(0, 120), ts: Date.now() })).catch(() => {});
     const talk = el("button", { id: "c-talk", type: "button", textContent: "Speak", onclick: () => listening ? stopTalk() : startTalk() });
     function stopTalk(note) {
       listening = false; try { rec?.stop(); } catch { /* already stopped */ }
@@ -431,7 +431,7 @@
     const note = (what, extra = "") => {             // sent at once, and kept until sent (the page may be paused or closed)
       const line = `${new Date().toISOString().slice(11, 22)} ${what} ${text.value.length}${extra}`;
       const kept = load("dtrail", []); kept.push(line); save("dtrail", kept.slice(-200));
-      link().then(h => h.send({ type: "diag", what: "dictation", lines: [line], ts: Date.now() })).then(() => {
+      link().then(h => h.send({ type: "diag", n: crypto.randomUUID(), what: "dictation", lines: [line], ts: Date.now() })).then(() => {
         save("dtrail", load("dtrail", []).filter(l => l !== line));
       }).catch(() => {});
     };
@@ -556,7 +556,7 @@
   });
 
   if (key) link().then(() => setTimeout(() => { if (!docsTs) askDocs(); }, 3000)).catch(() => {});
-  if (key && load("dtrail", []).length) link().then(h => h.send({ type: "diag", what: "dictation-kept", lines: load("dtrail", []), ts: Date.now() }))
+  if (key && load("dtrail", []).length) link().then(h => h.send({ type: "diag", n: crypto.randomUUID(), what: "dictation-kept", lines: load("dtrail", []), ts: Date.now() }))
     .then(() => save("dtrail", [])).catch(() => {});   // the kept list usually arrives first
   const view = new URLSearchParams(location.search).get("view");
   if (!history.state && view === "free") {        // opened from the widget: Back still reaches home
