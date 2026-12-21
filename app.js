@@ -49,19 +49,42 @@
       if (m?.type === "done") waiting.get(m.n)?.(m);
       if (m?.type === "got") heard.get(m.n)?.();
       if (m?.type === "docs" && !(m.ts < docsTs)) gotDocs(m);
+      if (m?.type === "preview") previews.get(m.id)?.resolve?.(m);
     });
     return handoff = h;
   })().catch(e => { linking = null; throw e; });
   // Documents: the files in the AI SKILL TEAM Documents folder on the owner's computer. The list comes
   // from the helper there (never from this site) and is kept here so the menu shows it at once.
-  const asDoc = d => ({ id: "doc:" + d.id, file: d.id, t: d.name, g: "Documents", doc: true,
+  const asDoc = d => ({ id: "doc:" + d.id, file: d.id, t: d.name, g: d.box === "images" ? "Images" : "Documents", doc: true,
     n: d.size < 1e6 ? Math.max(1, Math.round(d.size / 1e3)) + " KB" : (d.size / 1e6).toFixed(1) + " MB" });
   let docs = load("docs", []).map(asDoc), docsAsk = null, docsTs = 0, docsNote = key ? "Asking your computer for your documents…" : null;
   function gotDocs(m) {
     docsAsk = null; if (m.ts) docsTs = m.ts;
     if (m.items) { docs = m.items.map(asDoc); save("docs", m.items); docsNote = null; }
     else docsNote = "Your computer's Documents service isn't running.";
-    if ((cur?.s === "home" && !cur.q) || (cur?.s === "list" && cur.k === "docs")) render(cur, document.activeElement?.id);
+    if ((cur?.s === "home" && !cur.q) || (cur?.s === "list" && (cur.k === "docs" || cur.k === "images"))) render(cur, document.activeElement?.id);
+  }
+  // A document's card shows its text, or the picture, fetched from the computer when the card opens.
+  const previews = new Map();
+  function preview(p) {
+    let got = previews.get(p.file);
+    if (got && got.at === p.n) return got.promise;
+    let resolve; const promise = new Promise(r => { resolve = r; });
+    previews.set(p.file, got = { at: p.n, promise, resolve });
+    link().then(h => h.send({ type: "preview?", n: crypto.randomUUID(), id: p.file, ts: Date.now() })).catch(() => resolve({ kind: "error" }));
+    setTimeout(() => resolve({ kind: "error" }), 15000);
+    promise.then(m => { if (m.kind === "error") previews.delete(p.file); });
+    return promise;
+  }
+  function showPreview(p, body) {
+    body.replaceChildren(el("p", { className: "hint", textContent: "Loading a preview…" }));
+    preview(p).then(m => {
+      if (!body.isConnected) return;
+      if (m.kind === "text" && m.text.trim()) body.replaceChildren(...m.text.split(/\n+/).map(t => el("p", { textContent: t })));
+      else if (m.kind === "image") body.replaceChildren(el("img", { className: "doc-img", alt: p.t, src: `data:${m.mime};base64,${m.b64}` }));
+      else body.replaceChildren(el("p", { className: "hint", textContent: m.kind === "error"
+        ? "Couldn't load a preview. You can still double pinch to attach it." : "No preview for this kind of file. You can still double pinch to attach it." }));
+    });
   }
   async function askDocs() {
     const h = await link().catch(() => null);
@@ -133,7 +156,8 @@
     if (s.k === "all") return prompts;
     if (s.k === "free") return prompts.filter(p => p.f);
     if (s.k === "favs") return prompts.filter(p => favs.has(p.id));
-    if (s.k === "docs") return docs;
+    if (s.k === "docs") return docs.filter(d => d.g === "Documents");
+    if (s.k === "images") return docs.filter(d => d.g === "Images");
     return prompts.filter(p => p.g === s.k);
   };
   const order = (list, sort) => {
@@ -143,7 +167,7 @@
       : sort === "group" ? (a, b) => a.g.localeCompare(b.g) || az(a, b)
       : (a, b) => (b.f || 0) - (a.f || 0) || az(a, b));
   };
-  const name = s => ({ all: "All prompts", free: "Free prompts", favs: "My prompts", docs: "Documents" }[s.k] ?? s.k);
+  const name = s => ({ all: "All prompts", free: "Free prompts", favs: "My prompts", docs: "Documents", images: "Images" }[s.k] ?? s.k);
 
   // A prompt opens as a card in the list it came from, so left and right can flip through that list.
   const promptRow = (p, _, list) => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.doc ? p.n : p.f ? "Free" : unlocked ? "" : "Members",
@@ -180,7 +204,8 @@
       if (!q) {
         scroll.replaceChildren(
           row("favs", "My prompts", null, count("favs"), open("favs")),
-          ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); })] : []),
+          ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
+                     row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []),
           el("h2", { textContent: "Topics" }), ...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
           el("h2", { textContent: "AI apps" }), ...apps.map(a => row("a-" + a, a, null, count(a), open(a))));
         return;
@@ -218,6 +243,7 @@
         ...(items.length ? [] : [el("div", { className: "none", id: "none", tabIndex: 0,
           textContent: s.k === "favs" ? "Nothing in My prompts yet. Open a prompt and choose Add to My prompts."
             : s.k === "docs" ? docsNote ?? "No documents yet. Put files in the AI SKILL TEAM Documents folder in your home folder on your Mac."
+            : s.k === "images" ? docsNote ?? "No images yet. Put pictures in the AI SKILL TEAM Images folder in your home folder on your Mac."
             : "No prompts found. Go back and try another word." })]));
     fillRows(scroll, items);
     app.replaceChildren(el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })), scroll);
@@ -227,7 +253,7 @@
     if (!p) { cur = { s: "home" }; return home(cur); }
     const body = el("div", { className: "text", id: "text", tabIndex: 0 });
     body.setAttribute("role", "region"); body.setAttribute("aria-label", "Prompt");
-    (p.doc ? ["Double pinch to attach this file to the chat that's open on your computer.", "It's attached, not sent. You press Enter."]
+    (p.doc ? []
       : p.x ? p.x.split(/\n+/) : ["This prompt is for members.", "Join or sign in at aiskillteam.com on your phone or computer to read it."])
       .forEach(t => body.append(el("p", { textContent: t })));
     const dock = el("div", { className: "dock" });
@@ -238,7 +264,8 @@
     } });
     app.replaceChildren(el("header", {}, el("h1", { textContent: p.t }),
         s.deck?.length > 1 ? el("span", { id: "place", textContent: `‹ ${s.deck.indexOf(p.id) + 1} of ${s.deck.length} ›` }) : null),
-      el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body, dock);
+      el("div", { className: "where", textContent: p.doc ? `${p.n} · double pinch to attach` : `${p.g} · ${p.n}` }), body, dock);
+    if (p.doc) showPreview(p, body);
     if (key && (p.x || p.doc)) {
       const use = el("button", { id: "use", type: "button", textContent: "Send to computer", onclick: () => sendTo(p, "computer", use) });
       dock.prepend(use);
