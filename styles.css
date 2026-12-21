@@ -45,3 +45,5 @@ h1.brand img{height:34px;width:auto;display:block}
 .field textarea{resize:none;min-height:180px;line-height:1.35}
 .choices{display:flex;flex-direction:column;gap:12px}
 .choices button{justify-content:center}
+#c-talk{justify-content:center}
+#c-talk.live{border-color:#8fe3a8;background:#123a24}

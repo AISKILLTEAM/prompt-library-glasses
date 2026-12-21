@@ -325,6 +325,7 @@
     const field = el("label", { className: "field" }, text);
     const nameOf = x => title || x.split(/\s+/).slice(0, 6).join(" ") + (x.split(/\s+/).length > 6 ? "…" : "");
     const saveIt = () => {
+      if (listening) stopTalk("");
       const x = text.value.trim();
       if (!x) { say.textContent = "Speak or write your prompt first."; focus(text); return; }
       const p = { id: "mine-" + Date.now().toString(36), t: nameOf(x), g: "My prompts", x, n: "Created by you", own: true };
@@ -338,6 +339,7 @@
       const x = text.value.trim();
       if (!x) { say.textContent = "Speak or write your prompt first."; focus(text); return; }
       if (!key) { say.textContent = "Enhance needs your computer, which these glasses aren't linked to."; return; }
+      if (listening) stopTalk("");
       better.disabled = true; better.textContent = "Enhancing…"; say.textContent = "Enhancing your prompt";
       let m = null;
       try {
@@ -360,13 +362,51 @@
       text.value = original; original = null; title = "";
       history.replaceState({ ...cur, x: text.value, title: "", original: null }, ""); show(); focus(text);
     } });
+    // Speak: the glasses' speech recognition inside this window, listening until tapped again
+    // (Meta's dictation panel stops after a short pause). Words are added to what's in the box.
+    const SR = self.SpeechRecognition || self.webkitSpeechRecognition;
+    let rec = null, listening = false, base = "";
+    const report = err => link().then(h => h.send({ type: "diag", what: "speech", err: String(err).slice(0, 120), ts: Date.now() })).catch(() => {});
+    const talk = el("button", { id: "c-talk", type: "button", textContent: "Speak", onclick: () => listening ? stopTalk() : startTalk() });
+    function stopTalk(note) {
+      listening = false; try { rec?.stop(); } catch { /* already stopped */ }
+      talk.textContent = "Speak"; talk.classList.remove("live"); say.textContent = note ?? "Stopped listening";
+    }
+    function listen() {
+      rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || "en-US";
+      let done = "";
+      rec.onresult = e => {
+        let now = ""; done = "";
+        for (const r of e.results) (r.isFinal ? (done += r[0].transcript) : (now += r[0].transcript));
+        text.value = (base + " " + done + now).replace(/\s+/g, " ").trim(); show();
+        text.scrollTop = text.scrollHeight;
+      };
+      rec.onerror = e => {
+        report(e.error);
+        if (["not-allowed", "service-not-allowed", "audio-capture", "network", "language-not-supported"].includes(e.error)) {
+          stopTalk(e.error === "not-allowed" || e.error === "service-not-allowed" ? "The glasses didn't allow listening here. Tap the box to use Meta's dictation instead."
+            : "Listening isn't working right now. Tap the box to use Meta's dictation instead.");
+        }
+      };
+      rec.onend = () => {                             // it stops by itself after silence: carry on until tapped
+        base = (base + " " + done).replace(/\s+/g, " ").trim();
+        if (listening && document.contains(talk)) setTimeout(() => { if (listening) try { listen(); } catch (e) { report(e?.message ?? e); stopTalk(); } }, 150);
+      };
+      rec.start();
+    }
+    function startTalk() {
+      base = text.value.trim(); listening = true;
+      talk.textContent = "Listening… tap to stop"; talk.classList.add("live"); say.textContent = "Listening";
+      try { listen(); } catch (e) { report(e?.message ?? e); stopTalk("Listening isn't available here. Tap the box to use Meta's dictation instead."); }
+    }
     const choices = el("div", { className: "choices" });
     const show = () => {                              // the options pop up once there's a prompt
       choices.replaceChildren(...(text.value.trim() ? [better, keep, ...(original != null ? [undo] : [])] : []));
+      if (!text.value.trim() && SR) talk.textContent = listening ? "Listening… tap to stop" : "Speak";
     };
     text.addEventListener("input", show); text.addEventListener("change", show);
     show();
-    const scroll = el("div", { className: "scroll create" }, field, choices);
+    const scroll = el("div", { className: "scroll create" }, field, ...(SR ? [talk] : []), choices);
     app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
   function item(s) {
