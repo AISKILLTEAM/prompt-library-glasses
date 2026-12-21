@@ -95,6 +95,40 @@
         ? "Couldn't load a preview. You can still double pinch to attach it." : "No preview for this kind of file. You can still double pinch to attach it." }));
     });
   }
+  // The lists and previews also come from an encrypted copy on this site that the owner's computer keeps
+  // up to date, so they show at once (from the saved copy) even before the computer answers.
+  let bundleOpened = false;
+  async function bundle() {
+    if (!key) return;
+    const url = "docs-bundle.json";
+    let box = null; try { box = await caches.open("vault"); } catch { /* no storage here */ }
+    const open = async text => {
+      const v = JSON.parse(text), b = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+      const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+      const base = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
+      const k = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode("aiskillteam-docs-bundle-v1") },
+        base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b(v.iv) }, k, b(v.data));
+      const { items, previews: pv, ts } = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+      for (const d of items) if (pv[d.id] && pv[d.id].kind !== "error") {
+        const p = asDoc(d); previews.set(d.id, { at: p.n, promise: Promise.resolve(pv[d.id]) });
+      }
+      if (!(ts < docsTs)) gotDocs({ items, ts });
+    };
+    if (!bundleOpened) {                          // the saved copy, at once
+      bundleOpened = true;
+      const saved = await box?.match(url).then(r => r?.text()).catch(() => null);
+      if (saved) await open(saved).catch(() => {});
+    }
+    try {                                         // a tiny stamp says whether there's a newer copy to fetch
+      const { v } = await (await fetch("docs-version.json?t=" + Date.now(), { cache: "no-store" })).json();
+      if (!v || v === load("docsV", null)) return;
+      const r = await fetch(url + "?v=" + v, { cache: "no-store" });
+      if (!r.ok) return;
+      const text = await r.text();
+      await open(text); box?.put(url, new Response(text)).catch(() => {}); save("docsV", v);
+    } catch { /* offline: the saved copy stands */ }
+  }
   async function askDocs() {
     const h = await link().catch(() => null);
     if (!h) return;
@@ -396,6 +430,7 @@
     } catch { /* offline: try again later */ }
   }
   setInterval(checkUpdate, 30000);
+  bundle(); setInterval(bundle, 30000);
   addEventListener("visibilitychange", checkUpdate);
   setTimeout(checkUpdate, 3000);
 })();
