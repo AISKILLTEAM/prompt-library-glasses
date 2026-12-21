@@ -41,7 +41,7 @@
   // Send to computer: the AI SKILL TEAM Handoff helper on the owner's computer places the prompt in an
   // open chat box. It never presses Send. Only devices holding the library key can send or read these.
   let handoff = null, waiting = new Map(), heard = new Map();
-  let linking = null;
+  let linking = null, linkUp = null, downTimer;
   const link = () => linking ??= (async () => {   // connects ahead of time, so a send goes out at once
     if (!key || !window.Handoff) throw new Error("no key");
     const h = await Handoff.open(key, { docs: true });
@@ -50,6 +50,10 @@
       if (m?.type === "got") heard.get(m.n)?.();
       if (m?.type === "docs" && !(m.ts < docsTs)) gotDocs(m);
       if (m?.type === "preview") previews.get(m.id)?.resolve?.(m);
+    }, up => {                                     // the menu says when the computer can't be reached
+      const set = v => { if (v === linkUp) return; linkUp = v; if (cur?.s === "home" && !cur.q) render(cur, document.activeElement?.id); };
+      clearTimeout(downTimer);
+      if (up) set(true); else downTimer = setTimeout(() => set(false), 8000);   // brief drops and startup don't count
     });
     return handoff = h;
   })().catch(e => { linking = null; throw e; });
@@ -201,7 +205,7 @@
     // Under the logo: My prompts, Documents and Images, then Topics with the search box, then the topics.
     const menu = el("div", { className: "menu" },
       row("favs", "My prompts", null, count("favs"), open("favs")),
-      ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
+      ...(key ? [row("docs", "Documents", linkUp === false ? "Can't reach your computer. Check your phone's connection." : null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
                  row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []));
     const find = el("div", { className: "find" }, field, mic);
     const results = el("div", { className: "results" });
