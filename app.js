@@ -8,20 +8,23 @@
   // shows, and a saved copy makes later launches instant (a fresh copy is fetched quietly for next time).
   // The owner's private link (#k= or ?k=) now only carries the key that lets these glasses send to their computer.
   let unlocked = false;
+  // Plain JSON only (the server compresses it in transit): some devices can't unpack gzip themselves.
+  // Saved copies are optional: a device whose storage is missing or slow just fetches.
+  const quick = (p, ms = 1500) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
+  const storage = () => quick(typeof caches !== "undefined" ? caches.open("vault") : null);
   async function collection() {
-    const url = "library-open.gz?v=1";
-    let box = null; try { box = await caches.open("vault"); } catch { /* no storage here */ }
-    const saved = await box?.match(url).catch(() => null);
+    const url = "library-open.json?v=1";
+    const box = await storage();
+    const saved = await quick(box?.match(url).then(r => r?.text()));
     const fresh = () => fetch(url, { cache: "no-cache" }).then(async r => {
       if (!r.ok) throw new Error("library " + r.status);
-      const b = await r.arrayBuffer(); box?.put(url, new Response(b)).catch(() => {}); return b;
+      const t = await r.text(); box?.put(url, new Response(t)).catch(() => {}); return t;
     });
-    const read = b => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
     if (saved) {
-      try { const v = await read(await saved.arrayBuffer()); setTimeout(() => fresh().catch(() => {}), 5000); return v; }
+      try { const v = JSON.parse(saved); setTimeout(() => fresh().catch(() => {}), 5000); return v; }
       catch { /* damaged copy: use a fresh one */ }
     }
-    return read(await fresh());
+    return JSON.parse(await fresh());
   }
   async function unlock() {
     try {
@@ -55,7 +58,6 @@
         if (v === linkUp) return; linkUp = v;
         if (v) h.send({ type: "hello", n: crypto.randomUUID(), ts: Date.now(), build: document.querySelector("meta[name=build]")?.content,
           docs: docs.length, favs: favs.size, prompts: prompts.length, ua: navigator.userAgent.slice(0, 160) }).catch(() => {});   // for troubleshooting
-        if (cur?.s === "home" && !cur.q) render(cur, document.activeElement?.id);
       };
       clearTimeout(downTimer);
       if (up) set(true); else downTimer = setTimeout(() => set(false), 8000);   // brief drops and startup don't count
@@ -66,11 +68,10 @@
   // from the helper there (never from this site) and is kept here so the menu shows it at once.
   const asDoc = d => ({ id: "doc:" + d.id, file: d.id, t: d.name, g: d.box === "images" ? "Images" : "Documents", doc: true,
     n: d.size < 1e6 ? Math.max(1, Math.round(d.size / 1e3)) + " KB" : (d.size / 1e6).toFixed(1) + " MB" });
-  let docs = load("docs", []).map(asDoc), docsAsk = null, docsTs = 0, docsNote = key ? "Asking your computer for your documents…" : null;
+  let docs = load("docs", []).map(asDoc), docsAsk = null, docsTs = 0, docsNote = null;
   function gotDocs(m) {
     docsAsk = null; if (m.ts) docsTs = m.ts;
     if (m.items) { docs = m.items.map(asDoc); save("docs", m.items); docsNote = null; }
-    else docsNote = "Your computer's Documents service isn't running.";
     if ((cur?.s === "home" && !cur.q) || (cur?.s === "list" && (cur.k === "docs" || cur.k === "images"))) render(cur, document.activeElement?.id);
   }
   // A document's card shows its text, or the picture, fetched from the computer when the card opens.
@@ -97,11 +98,11 @@
   }
   // The lists and previews also come from an encrypted copy on this site that the owner's computer keeps
   // up to date, so they show at once (from the saved copy) even before the computer answers.
-  let bundleOpened = false;
+  let bundleOpened = false, haveCopy = false;
   async function bundle() {
     if (!key) return;
     const url = "docs-bundle.json";
-    let box = null; try { box = await caches.open("vault"); } catch { /* no storage here */ }
+    const box = await storage();
     const open = async text => {
       const v = JSON.parse(text), b = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
       const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
@@ -109,7 +110,7 @@
       const k = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode("aiskillteam-docs-bundle-v1") },
         base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
       const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b(v.iv) }, k, b(v.data));
-      const { items, previews: pv, ts } = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+      const { items, previews: pv, ts } = JSON.parse(new TextDecoder().decode(plain));
       for (const d of items) if (pv[d.id] && pv[d.id].kind !== "error") {
         const p = asDoc(d); previews.set(d.id, { at: p.n, promise: Promise.resolve(pv[d.id]) });
       }
@@ -117,16 +118,16 @@
     };
     if (!bundleOpened) {                          // the saved copy, at once
       bundleOpened = true;
-      const saved = await box?.match(url).then(r => r?.text()).catch(() => null);
-      if (saved) await open(saved).catch(() => {});
+      const saved = await quick(box?.match(url).then(r => r?.text()));
+      if (saved) haveCopy = await open(saved).then(() => true, () => false);
     }
     try {                                         // a tiny stamp says whether there's a newer copy to fetch
       const { v } = await (await fetch("docs-version.json?t=" + Date.now(), { cache: "no-store" })).json();
-      if (!v || v === load("docsV", null)) return;
+      if (!v || (haveCopy && v === load("docsV", null))) return;   // already showing this copy
       const r = await fetch(url + "?v=" + v, { cache: "no-store" });
       if (!r.ok) return;
       const text = await r.text();
-      await open(text); box?.put(url, new Response(text)).catch(() => {}); save("docsV", v);
+      await open(text); haveCopy = true; box?.put(url, new Response(text)).catch(() => {}); save("docsV", v);
     } catch { /* offline: the saved copy stands */ }
   }
   async function askDocs() {
@@ -244,14 +245,11 @@
     // Under the logo: My prompts, Documents and Images, then Topics with the search box, then the topics.
     const menu = el("div", { className: "menu" },
       row("favs", "My prompts", null, count("favs"), open("favs")),
-      ...(key ? [row("docs", "Documents", linkUp === false ? "Can't reach your computer. Check your phone's connection."
-                   : !docs.length ? (linkUp ? "Connected. Waiting for your computer's list…" : "Connecting to your computer…") : null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
+      ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); }),
                  row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []));
     const find = el("div", { className: "find" }, field, mic);
     const results = el("div", { className: "results" });
-    const ver = document.querySelector("meta[name=build]")?.content ?? "";
-    const status = el("p", { className: "status", textContent: `Version ${ver.slice(8, 12)} · ${!key ? "no computer link" : linkUp ? "connected to your computer" : linkUp === false ? "can't reach your computer" : "connecting…"}` });
-    scroll.append(menu, el("h2", { textContent: "Topics" }), find, results, status);
+    scroll.append(menu, el("h2", { textContent: "Topics" }), find, results);
     const fill = () => {
       const q = cur.q;
       rest = null;
