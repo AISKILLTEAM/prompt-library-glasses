@@ -453,7 +453,7 @@
     });
     show();
     const tip = el("p", { className: "hint", id: "c-tip", tabIndex: 0, textContent: "Tap the box when you're ready to talk. Paused too long? Tap it again and keep talking. Your words are added on." });
-    const scroll = el("div", { className: "scroll create" }, field, tip, choices);
+    const scroll = el("div", { className: "scroll create" }, field, choices);
     app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
   function item(s) {
@@ -505,7 +505,7 @@
     cur = s; rest = null; ({ home, list, item, create }[s.s] ?? home)(s);
     // On Create prompt the box isn't selected at first: selecting it opens Meta's dictation at once,
     // which would start listening (and time out) before the wearer is ready.
-    focus((focusId && find(focusId)) || (s.s === "create" && find("c-tip")) || stops().find(n => n.id !== "sort") || stops()[0]);
+    focus((focusId && find(focusId)) || (s.s === "create" && find("c-enhance")) || stops().find(n => n.id !== "sort") || stops()[0]);
   }
   function go(next) {
     history.replaceState({ ...cur, at: document.activeElement?.id }, "");
