@@ -41,33 +41,33 @@
   // Send to computer: the AI SKILL TEAM Handoff helper on the owner's computer places the prompt in an
   // open chat box. It never presses Send. Only devices holding the library key can send or read these.
   let handoff = null, waiting = new Map(), heard = new Map();
-  const link = async () => {
-    if (!handoff && key && window.Handoff) {    // connects ahead of time, so a send goes out at once
-      handoff = await Handoff.open(key);
-      handoff.listen(m => {
-        if (m?.type === "done") waiting.get(m.n)?.(m);
-        if (m?.type === "got") heard.get(m.n)?.();
-        if (m?.type === "docs" && m.n === docsAsk) gotDocs(m);
-      });
-      askDocs();
-    }
-    return handoff;
-  };
+  let linking = null;
+  const link = () => linking ??= (async () => {   // connects ahead of time, so a send goes out at once
+    if (!key || !window.Handoff) throw new Error("no key");
+    const h = await Handoff.open(key, { docs: true });
+    h.listen(m => {
+      if (m?.type === "done") waiting.get(m.n)?.(m);
+      if (m?.type === "got") heard.get(m.n)?.();
+      if (m?.type === "docs" && !(m.ts < docsTs)) gotDocs(m);
+    });
+    return handoff = h;
+  })().catch(e => { linking = null; throw e; });
   // Documents: the files in the AI SKILL TEAM Documents folder on the owner's computer. The list comes
   // from the helper there (never from this site) and is kept here so the menu shows it at once.
   const asDoc = d => ({ id: "doc:" + d.id, file: d.id, t: d.name, g: "Documents", doc: true,
     n: d.size < 1e6 ? Math.max(1, Math.round(d.size / 1e3)) + " KB" : (d.size / 1e6).toFixed(1) + " MB" });
-  let docs = load("docs", []).map(asDoc), docsAsk = null, docsNote = key ? "Asking your computer for your documents…" : null;
+  let docs = load("docs", []).map(asDoc), docsAsk = null, docsTs = 0, docsNote = key ? "Asking your computer for your documents…" : null;
   function gotDocs(m) {
-    docsAsk = null;
+    docsAsk = null; if (m.ts) docsTs = m.ts;
     if (m.items) { docs = m.items.map(asDoc); save("docs", m.items); docsNote = null; }
     else docsNote = "Your computer's Documents service isn't running.";
     if ((cur?.s === "home" && !cur.q) || (cur?.s === "list" && cur.k === "docs")) render(cur, document.activeElement?.id);
   }
-  function askDocs() {
-    if (!handoff) return;
+  async function askDocs() {
+    const h = await link().catch(() => null);
+    if (!h) return;
     const n = docsAsk = crypto.randomUUID();
-    handoff.send({ type: "docs?", n, ts: Date.now() }).catch(() => {});
+    h.send({ type: "docs?", n, ts: Date.now() }).catch(() => {});
     setTimeout(() => { if (docsAsk === n) gotDocs({ items: null }); }, 8000);
   }
   async function sendTo(p, to, button) {
@@ -312,6 +312,7 @@
     focus(n); if (n === all[0]) n.closest(".scroll")?.scrollTo(0, 0);
   });
 
+  if (key) link().then(() => setTimeout(() => { if (!docsTs) askDocs(); }, 3000)).catch(() => {});   // the kept list usually arrives first
   const view = new URLSearchParams(location.search).get("view");
   if (!history.state && view === "free") {        // opened from the widget: Back still reaches home
     history.replaceState({ s: "home", at: "free" }, ""); history.pushState({ s: "list", k: "free" }, "");

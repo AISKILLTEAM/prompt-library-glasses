@@ -50,7 +50,7 @@
     };
   }
 
-  async function open(keyText, { tray = false } = {}) {
+  async function open(keyText, { tray = false, docs = false } = {}) {
     const raw = bytes(keyText);
     const base = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
     const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: enc.encode("aiskillteam-handoff-v1") },
@@ -76,11 +76,19 @@
     // The newest prompt is also kept, encrypted, on a second channel, so a phone that opens the tray
     // a little later still finds it. The computer helper doesn't read that one, so nothing is placed twice.
     const last = topic + "/last";
-    const conns = BROKERS.map(u => broker(u, tray ? [topic, last] : [topic], onPayload, () => { const up = conns?.some(c => c.up()); states.forEach(f => f(up)); }));
-    async function send(msg, { keep = false } = {}) {
+    // The owner's documents list is kept the same way on its own channel, so the glasses get it as soon as they connect.
+    const list = topic + "/docs";
+    const conns = BROKERS.map(u => broker(u, [topic, ...(tray ? [last] : []), ...(docs ? [list] : [])], onPayload, () => { const up = conns?.some(c => c.up()); states.forEach(f => f(up)); }));
+    async function send(msg, { keep = false, docsList = false } = {}) {
       if (!conns.some(c => c.up())) await Promise.race(conns.map(c => c.ready(5000).then(ok => ok || new Promise(() => {})))
         .concat(new Promise(f => setTimeout(f, 5000))));
       const text = await seal(msg);
+      if (docsList) {                                 // kept by the broker for glasses that connect later
+        const now = conns.map(c => c.publish(text, list, true)).some(Boolean);
+        conns.forEach(c => c.ready(10000).then(up => up && c.publish(text, list, true)));
+        if (!now) throw new Error("offline");
+        return;
+      }
       const sent = conns.map(c => c.publish(text, topic)).some(Boolean);
       if (keep) conns.forEach(c => c.ready(10000).then(up => up && c.publish(text, last, true)));   // each broker as it connects
       if (!sent) throw new Error("offline");
