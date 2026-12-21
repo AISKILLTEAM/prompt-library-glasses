@@ -44,26 +44,52 @@
   const link = async () => {
     if (!handoff && key && window.Handoff) {    // connects ahead of time, so a send goes out at once
       handoff = await Handoff.open(key);
-      handoff.listen(m => { if (m?.type === "done") waiting.get(m.n)?.(m); if (m?.type === "got") heard.get(m.n)?.(); });
+      handoff.listen(m => {
+        if (m?.type === "done") waiting.get(m.n)?.(m);
+        if (m?.type === "got") heard.get(m.n)?.();
+        if (m?.type === "docs" && m.n === docsAsk) gotDocs(m);
+      });
+      askDocs();
     }
     return handoff;
   };
+  // Documents: the files in the AI SKILL TEAM Documents folder on the owner's computer. The list comes
+  // from the helper there (never from this site) and is kept here so the menu shows it at once.
+  const asDoc = d => ({ id: "doc:" + d.id, file: d.id, t: d.name, g: "Documents", doc: true,
+    n: d.size < 1e6 ? Math.max(1, Math.round(d.size / 1e3)) + " KB" : (d.size / 1e6).toFixed(1) + " MB" });
+  let docs = load("docs", []).map(asDoc), docsAsk = null, docsNote = key ? "Asking your computer for your documents…" : null;
+  function gotDocs(m) {
+    docsAsk = null;
+    if (m.items) { docs = m.items.map(asDoc); save("docs", m.items); docsNote = null; }
+    else docsNote = "Your computer's Documents service isn't running.";
+    if ((cur?.s === "home" && !cur.q) || (cur?.s === "list" && cur.k === "docs")) render(cur, document.activeElement?.id);
+  }
+  function askDocs() {
+    if (!handoff) return;
+    const n = docsAsk = crypto.randomUUID();
+    handoff.send({ type: "docs?", n, ts: Date.now() }).catch(() => {});
+    setTimeout(() => { if (docsAsk === n) gotDocs({ items: null }); }, 8000);
+  }
   async function sendTo(p, to, button) {
     const show = t => { if (button.isConnected) button.textContent = t; say.textContent = t; };
     show("Sending to your computer…");
     try {
       const h = await link(), n = crypto.randomUUID();
-      const msg = { type: "use", to, n, id: p.id, app: p.g, title: p.t, ts: Date.now() };
-      if (p.x.length < 20000) msg.x = p.x;          // the text travels with it, encrypted
+      const msg = p.doc ? { type: "use", to, n, kind: "doc", id: p.file, title: p.t, ts: Date.now() }
+        : { type: "use", to, n, id: p.id, app: p.g, title: p.t, ts: Date.now() };
+      if (!p.doc && p.x.length < 20000) msg.x = p.x;   // the text travels with it, encrypted
       let got = false;
       const done = new Promise(ok => {
         waiting.set(n, ok);
-        heard.set(n, () => { got = true; show(`Placing it in ${p.g}…`); setTimeout(() => ok(null), 25000); });   // a new chat tab can take a while
+        heard.set(n, () => { got = true; show(p.doc ? "Attaching it…" : `Placing it in ${p.g}…`); setTimeout(() => ok(null), 25000); });   // a new chat tab can take a while
         setTimeout(() => { if (!got) ok(null); }, 6000);
       });
       await h.send(msg);
       const m = await done; waiting.delete(n); heard.delete(n);
       show(m?.ok ? `In ${m.where}. Press Enter on your computer.`
+        : m?.why === "no-docs-service" || /^docs /.test(m?.why ?? "") ? "Your computer's Documents service isn't running."
+        : m?.why === "not-found" && p.doc ? "That file is no longer in your Documents folder."
+        : m?.why === "too-big" ? "That file is too big to attach (over 25 MB)."
         : m ? `Your computer couldn't place it${m.where ? " in " + m.where : ""}.`
         : got ? "Your computer has it. Check the chat window."
         : "No answer. Is your computer on, with the helper running?");
@@ -107,6 +133,7 @@
     if (s.k === "all") return prompts;
     if (s.k === "free") return prompts.filter(p => p.f);
     if (s.k === "favs") return prompts.filter(p => favs.has(p.id));
+    if (s.k === "docs") return docs;
     return prompts.filter(p => p.g === s.k);
   };
   const order = (list, sort) => {
@@ -116,10 +143,10 @@
       : sort === "group" ? (a, b) => a.g.localeCompare(b.g) || az(a, b)
       : (a, b) => (b.f || 0) - (a.f || 0) || az(a, b));
   };
-  const name = s => ({ all: "All prompts", free: "Free prompts", favs: "Favorites" }[s.k] ?? s.k);
+  const name = s => ({ all: "All prompts", free: "Free prompts", favs: "My prompts", docs: "Documents" }[s.k] ?? s.k);
 
   // A prompt opens as a card in the list it came from, so left and right can flip through that list.
-  const promptRow = (p, _, list) => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.f ? "Free" : unlocked ? "" : "Members",
+  const promptRow = (p, _, list) => row("p-" + p.id, (favs.has(p.id) ? "★ " : "") + p.t, p.g, p.doc ? p.n : p.f ? "Free" : unlocked ? "" : "Members",
     () => go({ s: "item", id: p.id, deck: list.map(x => x.id) }), p.f);
 
   // Long lists are drawn in sections: the next one is added as the wearer nears the end.
@@ -152,9 +179,8 @@
       scroll.scrollTop = 0; rest = null;
       if (!q) {
         scroll.replaceChildren(
-          row("all", "All prompts", null, count("all"), open("all")),
-          row("free", "Free prompts", null, count("free"), open("free"), true),
-          row("favs", "Favorites", null, count("favs"), open("favs")),
+          row("favs", "My prompts", null, count("favs"), open("favs")),
+          ...(key ? [row("docs", "Documents", null, count("docs"), () => { go({ s: "list", k: "docs" }); askDocs(); })] : []),
           el("h2", { textContent: "Topics" }), ...topics.map(t => row("t-" + t, t, null, count(t), open(t))),
           el("h2", { textContent: "AI apps" }), ...apps.map(a => row("a-" + a, a, null, count(a), open(a))));
         return;
@@ -179,7 +205,7 @@
       searchSort = "best"; cur = next; fill();
     });
     fill();
-    app.replaceChildren(el("header", {}, el("h1", { textContent: "Prompt Library" }), unlocked ? el("span", { id: "unlocked", textContent: "Unlocked" }) : null),
+    app.replaceChildren(el("header", {}, el("h1", { className: "brand" }, el("img", { src: "wordmark.svg", alt: "AI SKILL TEAM" }))),
       el("div", { className: "find" }, field, mic), scroll);
   }
   function list(s) {
@@ -190,32 +216,36 @@
     });
     const scroll = el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []),
         ...(items.length ? [] : [el("div", { className: "none", id: "none", tabIndex: 0,
-          textContent: s.k === "favs" ? "No favorites yet. Open a prompt and choose Add to favorites." : "No prompts found. Go back and try another word." })]));
+          textContent: s.k === "favs" ? "Nothing in My prompts yet. Open a prompt and choose Add to My prompts."
+            : s.k === "docs" ? docsNote ?? "No documents yet. Put files in the AI SKILL TEAM Documents folder in your home folder on your Mac."
+            : "No prompts found. Go back and try another word." })]));
     fillRows(scroll, items);
     app.replaceChildren(el("header", {}, el("h1", { textContent: name(s) }), el("span", { textContent: String(items.length) })), scroll);
   }
   function item(s) {
-    const p = prompts.find(x => x.id === s.id);
+    const p = byId(s.id);
     if (!p) { cur = { s: "home" }; return home(cur); }
     const body = el("div", { className: "text", id: "text", tabIndex: 0 });
     body.setAttribute("role", "region"); body.setAttribute("aria-label", "Prompt");
-    (p.x ? p.x.split(/\n+/) : ["This prompt is for members.", "Join or sign in at aiskillteam.com on your phone or computer to read it."])
+    (p.doc ? ["Double pinch to attach this file to the chat that's open on your computer.", "It's attached, not sent. You press Enter."]
+      : p.x ? p.x.split(/\n+/) : ["This prompt is for members.", "Join or sign in at aiskillteam.com on your phone or computer to read it."])
       .forEach(t => body.append(el("p", { textContent: t })));
     const dock = el("div", { className: "dock" });
-    const label = () => favs.has(p.id) ? "★ Remove favorite" : "Add to favorites";
+    const label = () => favs.has(p.id) ? "★ Remove from My prompts" : "Add to My prompts";
     const fav = el("button", { id: "fav", type: "button", textContent: label(), onclick: () => {
       favs.has(p.id) ? favs.delete(p.id) : favs.add(p.id); save("favs", [...favs]);
-      fav.textContent = label(); say.textContent = favs.has(p.id) ? "Added to favorites" : "Removed from favorites";
+      fav.textContent = label(); say.textContent = favs.has(p.id) ? "Added to My prompts" : "Removed from My prompts";
     } });
     app.replaceChildren(el("header", {}, el("h1", { textContent: p.t }),
         s.deck?.length > 1 ? el("span", { id: "place", textContent: `‹ ${s.deck.indexOf(p.id) + 1} of ${s.deck.length} ›` }) : null),
       el("div", { className: "where", textContent: `${p.g} · ${p.n}` }), body, dock);
-    if (key && p.x) {
+    if (key && (p.x || p.doc)) {
       const use = el("button", { id: "use", type: "button", textContent: "Send to computer", onclick: () => sendTo(p, "computer", use) });
       dock.prepend(use);
     }
-    dock.append(fav);
+    if (!p.doc) dock.append(fav);
   }
+  function byId(id) { return prompts.find(x => x.id === id) ?? docs.find(x => x.id === id); }
 
   function flip(step) {
     const { deck, id } = cur;
@@ -223,7 +253,7 @@
     const next = { ...cur, id: deck[(deck.indexOf(id) + step + deck.length) % deck.length] };
     history.replaceState(next, "");               // Back still returns to the list
     render(next, document.activeElement?.id === "fav" ? "fav" : "text");
-    const p = prompts.find(x => x.id === next.id);
+    const p = byId(next.id);
     say.textContent = `${p.t}, ${deck.indexOf(p.id) + 1} of ${deck.length}`;
   }
 
