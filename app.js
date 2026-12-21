@@ -524,6 +524,7 @@
     try {
       const { v } = await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json();
       if (!v || v === build || document.activeElement?.id === "search" && document.activeElement.value) return;
+      if (cur?.s === "create") return;            // never reload while a prompt is being dictated or written
       updating = true;
       sessionStorage.setItem("resume", JSON.stringify({ ...cur, at: document.activeElement?.id }));
       location.reload();                          // the page's starter loads the newest build's files
