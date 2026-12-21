@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Prompt Library",
+  "description": "AI SKILL TEAM prompts, documents and images on your glasses.",
+  "appearance": {
+    "icon": { "src": "../glasses-icon.png", "type": "monochrome" },
+    "theme_color": "#0A1528"
+  }
+}
