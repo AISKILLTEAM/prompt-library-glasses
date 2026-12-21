@@ -3,7 +3,10 @@
 // AES-GCM encrypted with a key derived from the library key, on a channel name derived from it too,
 // so the brokers only ever carry unreadable data. Two brokers are used at once in case one is down.
 (() => {
-  const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+  // shiftr.io runs on the standard web port (443), which phone networks that block the other two still allow.
+  // It carries messages up to about 64 KB and keeps none, so it complements the other two rather than replacing them.
+  const BROKERS = [{ url: "wss://broker.emqx.io:8084/mqtt" }, { url: "wss://broker.hivemq.com:8884/mqtt" },
+    { url: "wss://public.cloud.shiftr.io", user: "public", pass: "public" }];
   const enc = new TextEncoder(), dec = new TextDecoder();
   const bytes = b => Uint8Array.from(atob(b.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
   const b64 = u => { let s = ""; for (const x of new Uint8Array(u)) s += String.fromCharCode(x); return btoa(s); };
@@ -12,14 +15,15 @@
   const packet = (head, body) => { const h = [head, ...len(body.length)], out = new Uint8Array(h.length + body.length); out.set(h); out.set(body, h.length); return out; };
 
   // A minimal MQTT 3.1.1 client: connect, subscribe, publish at most once, keep alive, reconnect.
-  function broker(url, topics, onPayload, onState) {
+  function broker({ url, user, pass }, topics, onPayload, onState) {
     let ws, ready = false, wait = [], timer, ping, buf = new Uint8Array(0), delay = 1000;
     const id = "ast" + crypto.getRandomValues(new Uint32Array(2)).join("");
     const connect = () => {
       clearTimeout(timer); ready = false;
       try { ws = new WebSocket(url, ["mqtt"]); } catch { return later(); }
       ws.binaryType = "arraybuffer";
-      ws.onopen = () => ws.send(packet(0x10, [...str("MQTT"), 4, 2, 0, 60, ...str(id)]));
+      ws.onopen = () => ws.send(packet(0x10, user ? [...str("MQTT"), 4, 0xC2, 0, 60, ...str(id), ...str(user), ...str(pass)]
+        : [...str("MQTT"), 4, 2, 0, 60, ...str(id)]));
       ws.onmessage = e => {
         const add = new Uint8Array(e.data), all = new Uint8Array(buf.length + add.length); all.set(buf); all.set(add); buf = all;
         for (;;) {
