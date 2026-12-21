@@ -6,21 +6,33 @@
 <meta name="description" content="Browse, search and sort the AI SKILL TEAM prompt library on your glasses.">
 <meta name="mrbd-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<meta name="build" content="20261220210643">
+<meta name="build" content="20261220210936">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="favicon.png" type="image/png" sizes="64x64">
 <link rel="icon" href="app-icon-128.png" type="image/png" sizes="128x128">
 <link rel="icon" href="icon-96.png" type="image/png" sizes="96x96">
 <link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="icon-180.png" sizes="180x180">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" id="css" href="styles.css?v=9">
 <title>Prompt Library</title>
 </head>
 <body>
 <main id="app"></main>
 <div id="say" role="status" aria-live="polite"></div>
-<script src="prompts.js?v=4"></script>
-<script src="handoff.js?v=11"></script>
-<script src="app.js?v=23"></script>
+<script>
+// Starts the newest version every time: this page may be a saved copy, so it asks which build is current
+// and loads that build's files. Offline, it falls back to the files this copy names.
+(async () => {
+  let v = document.querySelector("meta[name=build]").content;
+  try {
+    const r = await Promise.race([fetch("version.json?t=" + Date.now(), { cache: "no-store" }), new Promise((_, no) => setTimeout(no, 4000))]);
+    const got = (await r.json()).v; if (got) v = got;
+  } catch { /* offline or slow: use this copy's build */ }
+  document.querySelector("meta[name=build]").content = v;
+  document.getElementById("css").href = "styles.css?b=" + v;
+  const add = src => new Promise((ok, bad) => { const s = document.createElement("script"); s.src = src + "?b=" + v; s.onload = ok; s.onerror = bad; document.body.append(s); });
+  await add("prompts.js"); await add("handoff.js"); await add("app.js");
+})();
+</script>
 </body>
 </html>

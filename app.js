@@ -426,8 +426,7 @@
       if (!v || v === build || document.activeElement?.id === "search" && document.activeElement.value) return;
       updating = true;
       sessionStorage.setItem("resume", JSON.stringify({ ...cur, at: document.activeElement?.id }));
-      const q = new URLSearchParams(location.search); q.set("v", v);
-      location.replace(location.pathname + "?" + q);
+      location.reload();                          // the page's starter loads the newest build's files
     } catch { /* offline: try again later */ }
   }
   setInterval(checkUpdate, 30000);
