@@ -26,14 +26,16 @@
     }
     return JSON.parse(await fresh());
   }
+  const diag = { lib: "waiting", bundle: "waiting" };   // shown on an empty Documents screen, for troubleshooting
   async function unlock() {
     try {
       const { texts, extra } = await collection();
       for (const p of prompts) p.x = texts[p.id] ?? p.x;
       prompts.push(...extra);
       topics.push(...[...new Set(extra.map(p => p.g))].filter(g => !topics.includes(g) && !apps.includes(g)).sort());
+      diag.lib = "ok " + prompts.length;
       return true;
-    } catch { return false; }
+    } catch (e) { diag.lib = "error " + String(e?.message ?? e).slice(0, 80); return false; }
   }
   const query = new URLSearchParams(location.search);
   const linkKey = new URLSearchParams(location.hash.slice(1)).get("k") ?? query.get("k");
@@ -100,7 +102,7 @@
   // up to date, so they show at once (from the saved copy) even before the computer answers.
   let bundleOpened = false, haveCopy = false;
   async function bundle() {
-    if (!key) return;
+    if (!key) { diag.bundle = "no key"; return; }
     const url = "docs-bundle.json";
     const box = await storage();
     const open = async text => {
@@ -114,21 +116,22 @@
       for (const d of items) if (pv[d.id] && pv[d.id].kind !== "error") {
         const p = asDoc(d); previews.set(d.id, { at: p.n, promise: Promise.resolve(pv[d.id]) });
       }
+      diag.bundle = "ok " + items.length;
       if (!(ts < docsTs)) gotDocs({ items, ts });
     };
     if (!bundleOpened) {                          // the saved copy, at once
       bundleOpened = true;
       const saved = await quick(box?.match(url).then(r => r?.text()));
-      if (saved) haveCopy = await open(saved).then(() => true, () => false);
+      if (saved) haveCopy = await open(saved).then(() => true, e => { diag.bundle = "saved copy: " + String(e?.message ?? e).slice(0, 60); return false; });
     }
     try {                                         // a tiny stamp says whether there's a newer copy to fetch
       const { v } = await (await fetch("docs-version.json?t=" + Date.now(), { cache: "no-store" })).json();
       if (!v || (haveCopy && v === load("docsV", null))) return;   // already showing this copy
       const r = await fetch(url + "?v=" + v, { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) { diag.bundle = "fetch " + r.status; return; }
       const text = await r.text();
       await open(text); haveCopy = true; box?.put(url, new Response(text)).catch(() => {}); save("docsV", v);
-    } catch { /* offline: the saved copy stands */ }
+    } catch (e) { if (!haveCopy) diag.bundle = "error " + String(e?.name ?? "") + " " + String(e?.message ?? e).slice(0, 80); }
   }
   async function askDocs() {
     const h = await link().catch(() => null);
@@ -290,7 +293,7 @@
     const scroll = el("div", { className: "scroll" }, ...(items.length > 1 ? [sorter] : []),
         ...(items.length ? [] : [el("div", { className: "none", id: "none", tabIndex: 0,
           textContent: s.k === "favs" ? "Nothing in My prompts yet. Open a prompt and choose Add to My prompts."
-            : s.k === "docs" ? docsNote ?? "No documents yet. Put files in the AI SKILL TEAM Documents folder in your home folder on your Mac."
+            : s.k === "docs" ? `No documents yet. Put files in the AI SKILL TEAM Documents folder in your home folder on your Mac. (${(document.querySelector("meta[name=build]")?.content ?? "").slice(8, 12)} · ${key ? "key" : "no key"} · prompts ${diag.lib} · list ${diag.bundle})`
             : s.k === "images" ? docsNote ?? "No images yet. Put pictures in the AI SKILL TEAM Images folder in your home folder on your Mac."
             : "No prompts found. Go back and try another word." })]));
     fillRows(scroll, items);
