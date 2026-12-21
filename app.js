@@ -319,10 +319,10 @@
   // Create prompt: one field to speak or write into. When it has text, Enhance prompt (Claude on the
   // owner's Mac rewrites it into an expert prompt, to review) and Save prompt appear.
   function create(s) {
-    const text = el("textarea", { id: "c-text", placeholder: "Pinch here, then speak your prompt", rows: 6, value: s.x ?? "" });
+    const text = el("textarea", { id: "c-text", placeholder: "Tap here to write or speak your prompt", rows: 6, value: s.x ?? "" });
     text.setAttribute("aria-label", "Your prompt");
     let title = s.title ?? "", original = s.original ?? null;
-    const field = el("label", { className: "field" }, text, el("span", { className: "mic" }));
+    const field = el("label", { className: "field" }, text);
     const nameOf = x => title || x.split(/\s+/).slice(0, 6).join(" ") + (x.split(/\s+/).length > 6 ? "…" : "");
     const saveIt = () => {
       const x = text.value.trim();

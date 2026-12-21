@@ -42,8 +42,6 @@ h1.brand img{height:34px;width:auto;display:block}
 .status{color:#8a948e;font-size:18px;margin:8px;text-align:center}
 .create{display:flex;flex-direction:column;gap:14px}
 .field{position:relative;display:block}
-.field input,.field textarea{padding-right:76px}
 .field textarea{resize:none;min-height:180px;line-height:1.35}
-.field .mic{top:auto;bottom:22px;margin-top:0}
 .choices{display:flex;flex-direction:column;gap:12px}
 .choices button{justify-content:center}
