@@ -47,3 +47,4 @@ h1.brand img{height:34px;width:auto;display:block}
 .choices button{justify-content:center}
 #c-talk{justify-content:center}
 #c-talk.live{border-color:#8fe3a8;background:#123a24}
+.create .hint{color:#b9c4bd;font-size:22px;margin:0 8px}

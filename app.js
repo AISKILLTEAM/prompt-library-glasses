@@ -413,9 +413,19 @@
     const show = () => {                              // the options pop up once there's a prompt
       choices.replaceChildren(...(text.value.trim() ? [better, keep, ...(original != null ? [undo] : [])] : []));
     };
-    text.addEventListener("input", show); text.addEventListener("change", show);
+    // Meta's dictation stops after a pause and may hand back only the new words. Each tap on the box
+    // continues the prompt: what was already there is kept, and the new words are added after it.
+    let before = "";
+    text.addEventListener("focus", () => { before = text.value.trim(); });
+    const carryOn = () => {
+      const now = text.value.trim();
+      if (before && now && !now.startsWith(before.slice(0, 12)) && !before.includes(now)) text.value = before + " " + now;
+      show();
+    };
+    text.addEventListener("input", carryOn); text.addEventListener("change", carryOn);
     show();
-    const scroll = el("div", { className: "scroll create" }, field, choices);
+    const tip = el("p", { className: "hint", textContent: "Paused too long? Tap the box again and keep talking. Your words are added on." });
+    const scroll = el("div", { className: "scroll create" }, field, tip, choices);
     app.replaceChildren(el("header", {}, el("h1", { textContent: "Create prompt" })), scroll);
   }
   function item(s) {
