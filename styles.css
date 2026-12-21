@@ -39,3 +39,4 @@ h1.brand img{height:34px;width:auto;display:block}
 .menu,.results{display:flex;flex-direction:column;gap:12px}
 .menu[hidden]{display:none}
 .scroll>.find{margin:0}
+.status{color:#8a948e;font-size:18px;margin:8px;text-align:center}

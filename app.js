@@ -215,7 +215,9 @@
                  row("images", "Images", null, count("images"), () => { go({ s: "list", k: "images" }); askDocs(); })] : []));
     const find = el("div", { className: "find" }, field, mic);
     const results = el("div", { className: "results" });
-    scroll.append(menu, el("h2", { textContent: "Topics" }), find, results);
+    const ver = document.querySelector("meta[name=build]")?.content ?? "";
+    const status = el("p", { className: "status", textContent: `Version ${ver.slice(8, 12)} · ${!key ? "no computer link" : linkUp ? "connected to your computer" : linkUp === false ? "can't reach your computer" : "connecting…"}` });
+    scroll.append(menu, el("h2", { textContent: "Topics" }), find, results, status);
     const fill = () => {
       const q = cur.q;
       rest = null;
