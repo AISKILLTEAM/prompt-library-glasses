@@ -425,6 +425,16 @@
       before = text.value.trim();
     };
     text.addEventListener("change", carryOn); text.addEventListener("blur", carryOn);
+    // Keep listening: when the panel closes after new words, try to open it again on the same box
+    // (Meta's panel stops at a pause). It ends when a turn adds nothing, or the wearer leaves.
+    let lastLen = 0, again = 0;
+    text.addEventListener("change", () => {
+      const len = text.value.trim().length;
+      if (len > lastLen && again < 20 && document.contains(text)) {
+        again++; lastLen = len;
+        setTimeout(() => { if (document.contains(text)) { text.blur(); text.focus(); text.setSelectionRange(text.value.length, text.value.length); text.click(); } }, 250);
+      } else { lastLen = len; }
+    });
     show();
     const tip = el("p", { className: "hint", textContent: "Paused too long? Tap the box again and keep talking. Your words are added on." });
     const scroll = el("div", { className: "scroll create" }, field, tip, choices);
