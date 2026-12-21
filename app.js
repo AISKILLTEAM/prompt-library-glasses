@@ -360,6 +360,11 @@
   }
   render(first, first.at);
   if (await opening) {
+    // My prompts starts with a starter set, once: the free prompts and the first prompt of each topic.
+    if (!favs.size && !load("seeded", false)) {
+      const pick = [...prompts.filter(p => p.f), ...topics.map(t => prompts.find(p => p.g === t && !p.f)).filter(Boolean)].slice(0, 15);
+      pick.forEach(p => favs.add(p.id)); save("favs", [...favs]); save("seeded", true);
+    }
     index = undefined;                          // the search index must include the new prompts
     const at = document.activeElement, field = at?.id === "search" ? [at.selectionStart, at.selectionEnd] : null;
     render(cur, at?.id);
