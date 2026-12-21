@@ -439,7 +439,7 @@
       text.addEventListener(ev, e => note(ev, e.inputType ? " " + e.inputType : e.key ? " " + e.key : ""));
     document.addEventListener("visibilitychange", () => document.contains(text) && note("visibility", " " + document.visibilityState));
     addEventListener("blur", () => document.contains(text) && note("window-blur")); addEventListener("focus", () => document.contains(text) && note("window-focus"));
-    note("screen-open");
+    note("screen-open", " " + renderWhy.slice(0, 120));
     addEventListener("pagehide", () => document.contains(text) && note("pagehide"));
     // Keep listening: when the panel closes after new words, try to open it again on the same box
     // (Meta's panel stops at a pause). It ends when a turn adds nothing, or the wearer leaves.
@@ -499,7 +499,9 @@
 
   const stops = () => [...app.querySelectorAll("button,input,[tabindex='0']")];
   const focus = n => { if (n) { n.focus({ preventScroll: true }); app.querySelector(".on")?.classList.remove("on"); n.classList.add("on"); n.scrollIntoView({ block: "nearest" }); } };
+  let renderWhy = "";
   function render(s, focusId) {
+    renderWhy = (new Error().stack ?? "").split("\n").slice(2, 4).map(l => l.trim().replace(/\(?https?:\/\/[^/]+\/[^:]*:/, "@")).join(" < ");
     cur = s; rest = null; ({ home, list, item, create }[s.s] ?? home)(s);
     // On Create prompt the box isn't selected at first: selecting it opens Meta's dictation at once,
     // which would start listening (and time out) before the wearer is ready.
@@ -577,7 +579,7 @@
     }
     index = undefined;                          // the search index must include the new prompts
     const at = document.activeElement, field = at?.id === "search" ? [at.selectionStart, at.selectionEnd] : null;
-    render(cur, at?.id);
+    if (cur.s === "home" || cur.s === "list") render(cur, at?.id);   // never redraw a screen being typed or dictated into
     if (field) document.getElementById("search")?.setSelectionRange(...field);
     link().catch(() => {});
   }
